@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b6e99">
-<title>Cantina Pileta · CRC</title>
+<title>Bar Pileta · CRC</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bar Pileta">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
@@ -204,7 +211,7 @@ let pinTmp = '';
 function pantallaLogin() {
   pinTmp = '';
   $('#app').innerHTML = `<div class="login">
-    <h1>🏊 Cantina Pileta</h1><p class="s">Club Centro Recreativo Calchaquí</p>
+    <h1>🏊 Bar Pileta</h1><p class="s">Club Centro Recreativo Calchaquí</p>
     <div class="box">
       <div class="muted" style="font-weight:600">Ingresá tu PIN</div>
       <div class="dots" id="dots"></div>
@@ -284,7 +291,7 @@ function listaMovs(movs, tipo, editable) {
 }
 function vistaEmp() {
   const d = S.emp, movs = d.movs, tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto');
-  const cab = topbar('🏊 Cantina Pileta', 'Hola! Cargá lo del día');
+  const cab = topbar('🏊 Bar Pileta', 'Hola! Cargá lo del día');
   const selFecha = `<div class="card"><label class="f" style="margin-top:0">Día</label>
     <input class="in" type="date" value="${S.fecha}" max="${hoy()}" onchange="cambiarFecha(this.value)">
     <div class="muted" style="margin-top:6px">${fechaLarga(S.fecha)}</div></div>`;
@@ -554,7 +561,7 @@ function vistaAdmin() {
   const nav = S.vista === 'dia' ? '' : `<div class="nav">
     ${[['dias','📅','Días'],['compras','📦','Compras'],['carta','🍔','Carta'],['insumos','🧾','Insumos'],['mas','⋯','Más']].map(([k, i, t]) =>
       `<button class="${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';S.vista='inicio';render();window.scrollTo(0,0)"><i>${i}</i>${t}</button>`).join('')}</div>`;
-  return topbar('🏊 Cantina Pileta', 'Administración') + `<main>${body}</main>` + nav;
+  return topbar('🏊 Bar Pileta', 'Administración') + `<main>${body}</main>` + nav;
 }
 
 function tabDias(C) {
