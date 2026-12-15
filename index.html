@@ -116,6 +116,9 @@
   .cnt.cmp input{width:76px;font-size:16px;padding:10px 4px}
   .cnt.cmp input+input{width:96px}
   .nav button{font-size:11.5px}
+  .modal{position:relative}
+  .cerrarX{position:absolute;top:12px;right:12px;border:0;background:var(--fondo);border-radius:50%;width:38px;height:38px;font-size:17px;color:var(--gris)}
+  .modal h3{padding-right:44px}
 </style>
 </head>
 <body>
@@ -159,7 +162,7 @@ function toast(msg, err) {
   toastT = setTimeout(() => d.remove(), err ? 4500 : 2200);
 }
 function cargando(on) { const c = $('#cargando'); if (on && !c) { const d = document.createElement('div'); d.id = 'cargando'; d.className = 'cargando'; d.innerHTML = '<div></div>'; document.body.appendChild(d); } else if (!on && c) c.remove(); }
-function modal(html) { $('#capa').innerHTML = `<div class="velo" onclick="if(event.target===this)cerrarModal()"><div class="modal">${html}</div></div>`; }
+function modal(html) { $('#capa').innerHTML = `<div class="velo" onclick="if(event.target===this)cerrarModal()"><div class="modal"><button class="cerrarX" onclick="cerrarModal()" aria-label="Cerrar">✕</button>${html}</div></div>`; }
 function cerrarModal() { $('#capa').innerHTML = ''; }
 function confirmar(titulo, texto, botonTxt, rojo) {
   return new Promise(res => {
@@ -361,13 +364,14 @@ function vistaCierre() {
 }
 function volverDeCierre() { S.vista = S.cierre && S.cierre.volverDia && S.dia ? 'dia' : 'inicio'; render(); }
 async function confirmarCierre() {
-  const c = S.cierre, conteos = {};
+  const c = S.cierre, conteos = {}, vacios = [];
   for (const p of c.insumos) {
     const v = leerCant(c.valores[p.id]);
-    if (v === null) return toast('Falta contar: ' + p.nombre, true);
+    if (v === null) { vacios.push(p.nombre); conteos[p.id] = 0; continue; }
     if (isNaN(v) || v < 0) return toast('Revisá el número de: ' + p.nombre, true);
     conteos[p.id] = v;
   }
+  if (vacios.length && !await confirmar('Hay casilleros vacíos', 'Dejaste en blanco: <b>' + vacios.map(esc).join(', ') + '</b>.<br>Se guardan como <b>0</b> (no quedó nada). ¿Seguro?', 'Sí, guardar como 0')) return;
   const ef = leerPlata(c.efectivo);
   if (ef === null && !c.inicial) return toast('Poné el efectivo que entregás (si no hay, poné 0)', true);
   if (ef !== null && (isNaN(ef) || ef < 0)) return toast('Revisá el efectivo', true);
@@ -699,8 +703,17 @@ function formProd(id) {
     <input class="in" id="pExt" inputmode="decimal" value="${num(p.extra) || ''}" placeholder="0" oninput="previewCosto()">
     <div id="pPrev" class="kpis" style="margin-top:12px"></div>
     <label class="chk"><input type="checkbox" id="pAct" ${p.activo ? 'checked' : ''}><span><b>Activo</b><br>Si lo destildás, deja de calcularse (no se borra).</span></label>
-    <div class="acc"><button class="btn" onclick="guardarProd()">Guardar</button><button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
+    <div class="acc"><button class="btn" onclick="guardarProd()">Guardar</button>
+      ${id != null ? `<button class="btn rojo" onclick="borrarProd()">Eliminar producto</button>` : ''}
+      <button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
   pintarLineas();
+}
+async function borrarProd() {
+  const id = window.__prod.id, p = S.db.productos.find(x => x.id === id);
+  const vendio = calcular(S.db).dias.some(d => d.ventas.some(v => v.p.id === id && v.n));
+  if (vendio) return toast('"' + p.nombre + '" ya tiene ventas: no se puede eliminar. Destildá "Activo" para que deje de usarse.', true);
+  if (!await confirmar('¿Eliminar "' + esc(p.nombre) + '"?', 'Se borra de la carta con su receta. Los insumos no se tocan. No se puede deshacer.', 'Sí, eliminar', true)) return formProd(id);
+  try { await rpc('pileta_adm_producto_borrar', { p_pin: S.pin, p_id: id }); toast('Producto eliminado'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 function pintarLineas() {
   const el = $('#recLines'); if (!el) return;
@@ -771,7 +784,19 @@ function formIns(id) {
     <label class="f">Stock mínimo (aviso de "hay que comprar")</label><input class="in" id="iMin" inputmode="decimal" value="${num(i.minimo) ? coma(i.minimo) : ''}" placeholder="0 = sin aviso">
     <label class="chk"><input type="checkbox" id="iDia" ${i.diario ? 'checked' : ''}><span><b>Se cuenta todos los días</b><br>Aparece en el cierre de la empleada.</span></label>
     <label class="chk"><input type="checkbox" id="iAct" ${i.activo ? 'checked' : ''}><span><b>Activo</b><br>Si lo destildás, deja de aparecer (no se borra).</span></label>
-    <div class="acc"><button class="btn" onclick="guardarIns()">Guardar</button><button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
+    <div class="acc"><button class="btn" onclick="guardarIns()">Guardar</button>
+      ${id != null ? `<button class="btn rojo" onclick="borrarIns()">Eliminar insumo</button>` : ''}
+      <button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
+}
+async function borrarIns() {
+  const id = window.__insId, i = S.db.insumos.find(x => x.id === id);
+  const prod = S.db.productos.find(p => p.insumo_id === id);
+  if (prod) return toast('Lo usa como insumo principal "' + prod.nombre + '". Primero cambiá o eliminá ese producto.', true);
+  const nc = S.db.conteos.filter(c => c.insumo_id === id && num(c.cantidad)).length, ncp = S.db.compras.filter(c => c.insumo_id === id).length;
+  const nr = S.db.receta.filter(r => r.insumo_id === id).length;
+  const det = (nc || ncp || nr) ? `Tiene ${nc} conteo${nc === 1 ? '' : 's'} con cantidad, ${ncp} renglón${ncp === 1 ? '' : 'es'} de compra${nr ? ' y está en ' + nr + ' receta' + (nr === 1 ? '' : 's') : ''}. <b>Se borra todo eso.</b>` : 'No tiene conteos con cantidad ni compras.';
+  if (!await confirmar('¿Eliminar "' + esc(i.nombre) + '"?', det + ' No se puede deshacer.', 'Sí, eliminar', true)) return formIns(id);
+  try { await rpc('pileta_adm_insumo_borrar', { p_pin: S.pin, p_id: id }); toast('Insumo eliminado'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 async function guardarIns() {
   const costo = leerPlata($('#iCos').value);
@@ -861,6 +886,21 @@ function render() {
   if (S.vista === 'cierre') { $('#app').innerHTML = vistaCierre(); actualizarResumenCierre(); return; }
   $('#app').innerHTML = S.rol === 'admin' ? vistaAdmin() : vistaEmp();
 }
+
+// Botón "atrás" del celular: vuelve un paso dentro de la app en vez de salir
+function pasoAtras() {
+  if ($('#capa').innerHTML) { cerrarModal(); return true; }
+  if (!S.rol) return false;
+  if (S.vista === 'cierre') { volverDeCierre(); return true; }
+  if (S.vista === 'dia') { S.vista = 'inicio'; render(); return true; }
+  if (S.rol === 'admin' && S.tab !== 'dias') { S.tab = 'dias'; S.vista = 'inicio'; render(); window.scrollTo(0, 0); return true; }
+  return false;
+}
+try { history.replaceState({ base: 1 }, ''); history.pushState({ guarda: 1 }, ''); } catch (e) {}
+window.addEventListener('popstate', () => {
+  if (pasoAtras()) { try { history.pushState({ guarda: 1 }, ''); } catch (e) {} }
+  else { try { history.back(); } catch (e) {} }
+});
 
 (async function () {
   const pin = ls.get('pileta_pin');
