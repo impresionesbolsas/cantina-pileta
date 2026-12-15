@@ -189,7 +189,7 @@ async function rpc(fn, args) {
 }
 
 // ---------------- Estado ----------------
-const S = { pin: null, rol: null, fecha: hoy(), vista: 'inicio', tab: 'dias', dia: null, emp: null, db: null, cierre: null, compraFecha: hoy() };
+const S = { pin: null, rol: null, fecha: hoy(), vista: 'inicio', tab: 'dias', dia: null, emp: null, db: null, cierre: null, };
 
 // ---------------- Login ----------------
 let pinTmp = '';
@@ -560,44 +560,79 @@ async function borrarCierre(f) {
   try { await rpc('pileta_adm_borrar_cierre', { p_pin: S.pin, p_fecha: f }); toast('Conteo borrado'); S.vista = 'inicio'; cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 
-// ---------------- Compras ----------------
+// ---------------- Compras (por proveedor) ----------------
+function resumenItems(cid) { const im = mapa(S.db.insumos); return S.db.compras.filter(c => c.compra_id === cid).map(c => esc(im[c.insumo_id] ? im[c.insumo_id].nombre : '?') + ' ' + cant(num(c.cantidad))).join(' · '); }
 function tabCompras() {
-  const f = S.compraFecha, ins = S.db.insumos.filter(i => i.activo);
-  const deF = {}; S.db.compras.filter(c => c.fecha === f).forEach(c => deF[c.insumo_id] = c);
-  const im = mapa(S.db.insumos);
-  const fechas = [...new Set(S.db.compras.map(c => c.fecha))].sort().reverse();
-  return `<div class="card"><h2>Cargar compras</h2>
-    <div class="muted" style="margin-bottom:8px">Cantidad en la misma unidad en que se cuenta, y el <b>$ total pagado</b>. Con eso se actualiza el costo.</div>
-    <input class="in" type="date" value="${f}" onchange="S.compraFecha=this.value;render()">
-    <div style="margin-top:8px">${agrupar(ins).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => {
-      const c = deF[i.id];
-      return `<div class="cnt cmp"><div class="n"><b>${esc(i.nombre)}</b><span>${esc(i.unidad)} · costo ${plata(num(i.costo))}</span></div>
-        <input inputmode="decimal" placeholder="Cant." data-cid="${i.id}" data-orig="${c ? num(c.cantidad) : ''}" value="${c ? coma(c.cantidad) : ''}">
-        <input inputmode="decimal" placeholder="$ total" data-mid="${i.id}" data-orig="${c ? num(c.monto) : ''}" value="${c && num(c.monto) ? num(c.monto) : ''}"></div>`;
-    }).join('')).join('')}</div>
-    <button class="btn" style="margin-top:12px" onclick="guardarCompras()">Guardar compras</button></div>
-    <div class="card"><h2>Compras cargadas</h2>${fechas.length ? fechas.map(fc => {
-      const l = S.db.compras.filter(c => c.fecha === fc), tot = l.reduce((a, c) => a + num(c.monto), 0);
-      return `<div class="item" onclick="S.compraFecha='${fc}';render();window.scrollTo(0,0)" style="cursor:pointer">
-      <div class="q"><div><b>${fechaCorta(fc)}</b> · ${plata(tot)}</div>
-      <div class="muted" style="white-space:normal">${l.map(c => esc(im[c.insumo_id] ? im[c.insumo_id].nombre : '?') + ': ' + cant(num(c.cantidad))).join(' · ')}</div></div><span class="edit">✎</span></div>`;
-    }).join('') : '<div class="vacio">Todavía no hay compras</div>'}</div>`;
+  const cab = S.db.compras_cab, pend = {};
+  cab.filter(c => !c.pagada).forEach(c => { const k = c.proveedor || 'Sin proveedor'; pend[k] = (pend[k] || 0) + num(c.total); });
+  const totPend = Object.values(pend).reduce((a, b) => a + b, 0);
+  return `<button class="btn" style="margin-bottom:12px" onclick="formCompra()">+ Nueva compra</button>
+    ${totPend ? `<div class="card"><h2>Pendiente de pago <span class="tot" style="color:var(--rojo)">${plata(totPend)}</span></h2>
+      ${Object.entries(pend).sort((a, b) => b[1] - a[1]).map(([p, v]) => `<div class="item"><div class="q"><div><b>${esc(p)}</b></div></div><div class="m">${plata(v)}</div></div>`).join('')}</div>` : ''}
+    <div class="card"><h2>Compras</h2>
+    ${cab.length ? cab.map(c => `<div class="item" onclick="formCompra(${c.id})" style="cursor:pointer">
+      <div class="q"><div><b>${esc(c.proveedor || 'Sin proveedor')}</b></div>
+      <div class="muted">${fechaCorta(c.fecha)}${c.comprobante ? ' · ' + esc(c.comprobante) : ''}</div>
+      <div class="muted" style="white-space:normal">${resumenItems(c.id)}</div></div>
+      <div style="text-align:right"><div class="m">${plata(num(c.total))}</div>${c.pagada ? '<span class="chip c">Pagada</span>' : '<span class="chip a" style="color:var(--rojo);background:var(--rojo-bg)">Pendiente</span>'}</div></div>`).join('')
+      : '<div class="vacio">Todavía no hay compras</div>'}</div>`;
 }
-async function guardarCompras() {
-  const cambios = [];
-  for (const i of S.db.insumos.filter(x => x.activo)) {
-    const ci = document.querySelector(`input[data-cid="${i.id}"]`), mi = document.querySelector(`input[data-mid="${i.id}"]`);
-    if (!ci) continue;
-    const v = leerCant(ci.value), m = leerPlata(mi.value);
-    if (v !== null && (isNaN(v) || v < 0)) return toast('Revisá la cantidad de ' + i.nombre, true);
-    if (m !== null && (isNaN(m) || m < 0)) return toast('Revisá el $ de ' + i.nombre, true);
-    if (!v && m) return toast('Falta la cantidad de ' + i.nombre, true);
-    const ov = ci.dataset.orig === '' ? 0 : Number(ci.dataset.orig), om = mi.dataset.orig === '' ? 0 : Number(mi.dataset.orig);
-    if ((v || 0) !== ov || (m || 0) !== om) cambios.push([i.id, v || 0, m || 0]);
+function formCompra(id) {
+  const c = id != null ? S.db.compras_cab.find(x => x.id === id) : { fecha: hoy(), proveedor: '', comprobante: '', pagada: false };
+  window.__cmp = { id: id ?? null, items: id != null ? S.db.compras.filter(x => x.compra_id === id).map(x => ({ insumo_id: x.insumo_id, cantidad: coma(x.cantidad), monto: num(x.monto) ? String(num(x.monto)) : '' })) : [{ insumo_id: null, cantidad: '', monto: '' }] };
+  const provs = [...new Set(S.db.compras_cab.map(x => x.proveedor).filter(p => p && p !== 'Sin proveedor'))].sort();
+  modal(`<h3>${id != null ? 'Compra' : 'Nueva compra'}</h3>
+    <label class="f">Fecha</label><input class="in" type="date" id="cFec" value="${c.fecha}">
+    <label class="f">Proveedor</label><input class="in" id="cPro" list="dlProv" value="${esc(c.proveedor === 'Sin proveedor' ? '' : c.proveedor)}" placeholder="Ej: Distribuidora López">
+    <datalist id="dlProv">${provs.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <label class="f">N° de remito / factura (opcional)</label><input class="in" id="cCom" value="${esc(c.comprobante)}" placeholder="Ej: R-0001-00012345">
+    <label class="chk"><input type="checkbox" id="cPag" ${c.pagada ? 'checked' : ''}><span><b>Pagada</b><br>Si no la tildás, queda como pendiente de pago.</span></label>
+    <label class="f">¿Qué se compró? <span style="font-weight:500">(cantidad en la unidad en que se cuenta y $ total del renglón)</span></label>
+    <div id="cLines"></div>
+    <button class="btn sec" style="margin-top:8px;min-height:44px;padding:10px" onclick="window.__cmp.items.push({insumo_id:null,cantidad:'',monto:''});pintarCmp()">+ Agregar renglón</button>
+    <div id="cTot" class="kpis" style="margin-top:12px"></div>
+    <div class="acc"><button class="btn" onclick="guardarCompra()">Guardar compra</button>
+      ${id != null ? `<button class="btn rojo" onclick="borrarCompra()">Borrar compra</button>` : ''}
+      <button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
+  pintarCmp();
+}
+function pintarCmp() {
+  const ins = S.db.insumos.filter(i => i.activo || window.__cmp.items.some(x => x.insumo_id === i.id));
+  $('#cLines').innerHTML = window.__cmp.items.map((r, k) => `<div style="border:1.5px solid var(--linea);border-radius:14px;padding:10px;margin-top:8px">
+    <select class="in" style="font-size:15px" onchange="window.__cmp.items[${k}].insumo_id=Number(this.value)||null;pintarCmp()">
+      <option value="">Elegir insumo…</option>${ins.map(i => `<option value="${i.id}" ${i.id === r.insumo_id ? 'selected' : ''}>${esc(i.nombre)} (${esc(i.unidad)})</option>`).join('')}</select>
+    <div class="row" style="margin-top:8px">
+      <input class="in" style="flex:1;min-width:0;text-align:center" inputmode="decimal" placeholder="Cant." value="${esc(r.cantidad)}" oninput="window.__cmp.items[${k}].cantidad=this.value;totCmp()">
+      <input class="in" style="flex:1.4;min-width:0;text-align:center" inputmode="decimal" placeholder="$ total" value="${esc(r.monto)}" oninput="window.__cmp.items[${k}].monto=this.value;totCmp()">
+      <button class="edit" onclick="window.__cmp.items.splice(${k},1);pintarCmp()">✕</button></div>
+    <div class="muted" id="cu${k}" style="margin-top:4px;font-size:13px"></div></div>`).join('') || '<div class="muted">Sin renglones.</div>';
+  totCmp();
+}
+function totCmp() {
+  let t = 0;
+  window.__cmp.items.forEach((r, k) => { const c = leerCant(r.cantidad), m = leerPlata(r.monto) || 0; t += m; const el = $('#cu' + k); if (el) el.textContent = c > 0 && m > 0 ? 'Costo por unidad: ' + plata(m / c) : ''; });
+  $('#cTot').innerHTML = `<div class="kpi full"><span>Total de la compra</span><b>${plata(t)}</b></div>`;
+}
+async function guardarCompra() {
+  const items = [];
+  for (const r of window.__cmp.items) {
+    if (!r.insumo_id && !r.cantidad && !r.monto) continue;
+    const c = leerCant(r.cantidad), m = leerPlata(r.monto);
+    if (!r.insumo_id) return toast('Elegí el insumo en todos los renglones', true);
+    if (!(c > 0)) return toast('Revisá las cantidades', true);
+    if (m !== null && (isNaN(m) || m < 0)) return toast('Revisá los $', true);
+    items.push({ insumo_id: r.insumo_id, cantidad: c, monto: m || 0 });
   }
-  if (!cambios.length) return toast('No hay cambios');
-  try { for (const [id, v, m] of cambios) await rpc('pileta_adm_compra', { p_pin: S.pin, p_fecha: S.compraFecha, p_insumo: id, p_cantidad: v, p_monto: m });
-    toast('Compras guardadas ✓'); cargarAdmin(); } catch (e) { toast(e.message, true); cargarAdmin(); }
+  if (!items.length) return toast('Cargá al menos un renglón', true);
+  const fecha = $('#cFec').value; if (!fecha) return toast('Falta la fecha', true);
+  const p = { fecha, proveedor: $('#cPro').value.trim(), comprobante: $('#cCom').value.trim(), pagada: $('#cPag').checked };
+  if (window.__cmp.id != null) p.id = window.__cmp.id;
+  try { await rpc('pileta_adm_compra_guardar', { p_pin: S.pin, p, p_items: items }); cerrarModal(); toast('Compra guardada ✓'); cargarAdmin(); } catch (e) { toast(e.message, true); }
+}
+async function borrarCompra() {
+  const id = window.__cmp.id;
+  if (!await confirmar('¿Borrar la compra?', 'Se borra la compra completa con todos sus renglones. No se puede deshacer.', 'Sí, borrar', true)) return formCompra(id);
+  try { await rpc('pileta_adm_compra_borrar', { p_pin: S.pin, p_id: id }); toast('Compra borrada'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 
 // ---------------- Carta (productos con receta) ----------------
@@ -721,7 +756,7 @@ function tabMas(C) {
     ${C.porProd.length ? `<table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th><th>Ganancia</th></tr></thead><tbody>
       ${C.porProd.map(x => `<tr><td>${esc(x.p.nombre)}</td><td>${cant(x.n)}</td><td>${plata(x.venta)}</td><td>${plata(x.venta - x.costo)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td><td></td><td>${plata(C.tot.aCobrar)}</td><td>${plata(C.tot.ganancia)}</td></tr></tfoot></table>` : '<div class="vacio">Todavía no hay ventas</div>'}</div>
-    <div class="card"><h2>Descargar</h2><p class="muted" style="margin-top:0">Excel con todo: resumen por día, ventas, uso de insumos, controles, transferencias, gastos, compras, carta e insumos.</p>
+    <div class="card"><h2>Descargar</h2><p class="muted" style="margin-top:0">Excel con todo: resumen por día, ventas, uso de insumos, controles, transferencias, gastos, compras, proveedores, carta e insumos.</p>
     <button class="btn" onclick="descargarExcel()">⬇️ Descargar Excel</button></div>
     <div class="card"><h2>Cambiar PIN</h2>
       <label class="f" style="margin-top:0">¿De quién?</label>
@@ -762,7 +797,10 @@ function descargarExcel() {
   const movs = S.db.movs.slice().sort((a, b) => a.hora < b.hora ? -1 : 1);
   const tr = movs.filter(m => m.tipo === 'transferencia').map(m => ({ Fecha: fx(m.fecha), Hora: horaDe(m.hora), 'Quién pagó': m.texto, Monto: num(m.monto) }));
   const ga = movs.filter(m => m.tipo === 'gasto').map(m => ({ Fecha: fx(m.fecha), Hora: horaDe(m.hora), Detalle: m.texto, Monto: num(m.monto) }));
-  const co = S.db.compras.slice().sort((a, b) => a.fecha < b.fecha ? -1 : 1).map(c => ({ Fecha: fx(c.fecha), Insumo: im[c.insumo_id] ? im[c.insumo_id].nombre : '?', Cantidad: num(c.cantidad), Unidad: im[c.insumo_id] ? im[c.insumo_id].unidad : '', 'Total $': num(c.monto), 'Costo unit.': num(c.cantidad) ? R(num(c.monto) / num(c.cantidad)) : '' }));
+  const cm = mapa(S.db.compras_cab);
+  const co = S.db.compras.slice().sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : a.compra_id - b.compra_id).map(c => { const h = cm[c.compra_id] || {}; return { Fecha: fx(c.fecha), Proveedor: h.proveedor || '', Comprobante: h.comprobante || '', Estado: h.pagada ? 'Pagada' : 'Pendiente', Insumo: im[c.insumo_id] ? im[c.insumo_id].nombre : '?', Cantidad: num(c.cantidad), Unidad: im[c.insumo_id] ? im[c.insumo_id].unidad : '', 'Total $': num(c.monto), 'Costo unit.': num(c.cantidad) ? R(num(c.monto) / num(c.cantidad)) : '' }; });
+  const pv = {}; S.db.compras_cab.forEach(c => { const k = c.proveedor || 'Sin proveedor'; const x = pv[k] = pv[k] || { Proveedor: k, Compras: 0, 'Total comprado': 0, Pagado: 0, Pendiente: 0 }; x.Compras++; x['Total comprado'] += num(c.total); x[c.pagada ? 'Pagado' : 'Pendiente'] += num(c.total); });
+  const prov = Object.values(pv).sort((a, b) => b['Total comprado'] - a['Total comprado']);
   const carta = S.db.productos.map(p => ({ Categoría: p.categoria, Producto: p.nombre, Precio: num(p.precio), 'Insumo principal': im[p.insumo_id] ? im[p.insumo_id].nombre : '', Rinde: num(p.rinde),
     Receta: recetaDe(S.db, p.id).map(r => cant(num(r.cantidad)) + ' ' + (im[r.insumo_id] ? im[r.insumo_id].nombre : '?')).join(' + '), 'Extra $': num(p.extra), 'Costo actual': R(costoActual(S.db, p)), 'Ganancia actual': R(num(p.precio) - costoActual(S.db, p)), Activo: p.activo ? 'Sí' : 'No' }));
   const insu = S.db.insumos.map(i => ({ Categoría: i.categoria, Insumo: i.nombre, Unidad: i.unidad, 'Costo unit.': num(i.costo), 'Se cuenta a diario': i.diario ? 'Sí' : 'No', Activo: i.activo ? 'Sí' : 'No' }));
@@ -774,7 +812,8 @@ function descargarExcel() {
   hoja(ctr, 'Controles', [12, 28, 10, 16, 12]);
   hoja(tr, 'Transferencias', [12, 8, 28, 12]);
   hoja(ga, 'Gastos', [12, 8, 30, 12]);
-  hoja(co, 'Compras', [12, 32, 10, 16, 12, 12]);
+  hoja(co, 'Compras', [12, 24, 18, 11, 30, 10, 16, 12, 12]);
+  hoja(prov, 'Proveedores', [26, 9, 15, 12, 12]);
   hoja(carta, 'Carta', [10, 26, 10, 30, 7, 30, 9, 12, 14, 7]);
   hoja(insu, 'Insumos', [10, 32, 16, 12, 18, 7]);
   XLSX.writeFile(wb, `Cantina_pileta_${hoy()}.xlsx`);
