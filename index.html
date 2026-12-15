@@ -119,6 +119,11 @@
   .modal{position:relative}
   .cerrarX{position:absolute;top:12px;right:12px;border:0;background:var(--fondo);border-radius:50%;width:38px;height:38px;font-size:17px;color:var(--gris)}
   .modal h3{padding-right:44px}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px}
+  .grid3 .big{font-size:13px;padding:12px 4px}
+  details.ctrl{background:var(--amarillo-bg);color:#6b4a00;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+  details.ctrl summary{font-weight:700;cursor:pointer}
+  details.ctrl div{margin-top:6px}
 </style>
 </head>
 <body>
@@ -234,6 +239,43 @@ async function cargarEmp() {
 }
 function cambiarFecha(v) { if (!v) return; S.fecha = v; S.vista = 'inicio'; cargarEmp(); }
 const suma = (movs, tipo) => movs.filter(m => m.tipo === tipo).reduce((a, m) => a + num(m.monto), 0);
+function insumosLista() { return S.rol === 'admin' ? S.db.insumos.filter(i => i.activo && i.diario) : S.emp.insumos; }
+function nombreIns(id) { const i = (S.rol === 'admin' ? S.db.insumos : S.emp.insumos).find(x => x.id === id); return i ? i.nombre : '?'; }
+function unidadIns(id) { const i = (S.rol === 'admin' ? S.db.insumos : S.emp.insumos).find(x => x.id === id); return i ? i.unidad : ''; }
+function listaDesc(descs, editable) {
+  if (!descs.length) return '<div class="vacio">Sin descartes</div>';
+  return descs.map(d => `<div class="item"><div class="q"><div><b>${esc(nombreIns(d.insumo_id))}: ${cant(num(d.cantidad))} ${esc(unidadIns(d.insumo_id))}</b></div>
+    <div class="muted" style="white-space:normal">${esc(d.motivo)} · ${horaDe(d.hora)}${S.rol === 'admin' && d.quien ? ' · cargó ' + (d.quien === 'admin' ? 'vos' : 'la empleada') : ''}</div></div>
+    ${editable ? `<button class="edit" onclick="formDesc(${d.id})">✎</button>` : ''}</div>`).join('');
+}
+function formDesc(id, fechaAdmin) {
+  const descs = S.rol === 'admin' ? S.db.descartes : S.emp.descartes;
+  const d = id != null ? descs.find(x => x.id === id) : null;
+  window.__descCtx = { id: id ?? null, fecha: d ? d.fecha || S.fecha : (fechaAdmin || S.fecha) };
+  const ins = insumosLista();
+  modal(`<h3>${d ? 'Corregir' : 'Nuevo'} descarte</h3>
+    <div class="muted">${fechaLarga(window.__descCtx.fecha)} · lo que se tiró o se arruinó (no cuenta como vendido)</div>
+    <label class="f">¿Qué se descartó?</label>
+    <select class="in" id="dIns"><option value="">Elegir…</option>${agrupar(ins).map(g => `<optgroup label="${esc(g.n || 'Otros')}">${g.l.map(i => `<option value="${i.id}" ${d && d.insumo_id === i.id ? 'selected' : ''}>${esc(i.nombre)} (${esc(i.unidad)})</option>`).join('')}</optgroup>`).join('')}</select>
+    <label class="f">Cantidad</label><input class="in" id="dCan" inputmode="decimal" placeholder="Ej: 6" value="${d ? coma(d.cantidad) : ''}">
+    <label class="f">Motivo</label><input class="in" id="dMot" maxlength="100" placeholder="Ej: se pusieron duros, se cortó la luz" value="${d ? esc(d.motivo) : ''}">
+    <div class="acc"><button class="btn" onclick="guardarDesc()">Guardar</button>
+      ${d ? `<button class="btn rojo" onclick="borrarDesc()">Borrar</button>` : ''}
+      <button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
+}
+async function guardarDesc() {
+  const c = window.__descCtx, ins = Number($('#dIns').value) || null, can = leerCant($('#dCan').value), mot = $('#dMot').value.trim();
+  if (!ins) return toast('Elegí qué se descartó', true);
+  if (!(can > 0)) return toast('Poné la cantidad', true);
+  if (!mot) return toast('Escribí el motivo', true);
+  try { await rpc('pileta_descarte_guardar', { p_pin: S.pin, p_id: c.id, p_fecha: c.fecha, p_insumo: ins, p_cantidad: can, p_motivo: mot });
+    cerrarModal(); toast('Descarte guardado ✓'); refrescar(); } catch (e) { toast(e.message, true); }
+}
+async function borrarDesc() {
+  const c = window.__descCtx;
+  if (!await confirmar('¿Borrar el descarte?', 'Se borra este descarte.', 'Sí, borrar', true)) return formDesc(c.id);
+  try { await rpc('pileta_descarte_borrar', { p_pin: S.pin, p_id: c.id }); toast('Borrado'); refrescar(); } catch (e) { toast(e.message, true); }
+}
 function listaMovs(movs, tipo, editable) {
   const l = movs.filter(m => m.tipo === tipo);
   if (!l.length) return `<div class="vacio">${tipo === 'gasto' ? 'Sin gastos' : 'Todavía no hay transferencias'}</div>`;
@@ -253,16 +295,20 @@ function vistaEmp() {
         <div class="kpi"><span>Transferencias</span><b>${plata(tT)}</b></div>
         ${tG ? `<div class="kpi full"><span>Gastos pagados con la caja</span><b>${plata(tG)}</b></div>` : ''}</div></div>
       <div class="card"><h2>Transferencias <span class="tot">${plata(tT)}</span></h2>${listaMovs(movs, 'transferencia', false)}</div>
-      ${tG ? `<div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', false)}</div>` : ''}</main>`;
+      ${tG ? `<div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', false)}</div>` : ''}
+      ${d.descartes.length ? `<div class="card"><h2>Descartes</h2>${listaDesc(d.descartes, false)}</div>` : ''}</main>`;
   }
   return cab + `<main>${selFecha}
-    <div class="grid2">
+    <div class="grid3">
       <button class="btn big" onclick="formMov('transferencia')"><b>+</b>Transferencia</button>
       <button class="btn big sec" onclick="formMov('gasto')"><b>+</b>Gasto</button>
+      <button class="btn big sec" onclick="formDesc()"><b>+</b>Descarte</button>
     </div>
     <div class="card"><h2>Transferencias <span class="tot">${plata(tT)}</span></h2>${listaMovs(movs, 'transferencia', true)}</div>
     <div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', true)}
       <div class="muted" style="margin-top:6px">Solo si tuviste que comprar algo con plata de la caja (ej. hielo).</div></div>
+    <div class="card"><h2>Descartes</h2>${listaDesc(d.descartes, true)}
+      <div class="muted" style="margin-top:6px">Lo que se tiró o se arruinó (ej. panes duros, helados derretidos).</div></div>
   </main>
   <div class="fixbar"><button class="btn ok" onclick="abrirCierre(S.fecha)">Cerrar el día →</button></div>`;
 }
@@ -408,8 +454,9 @@ function stockActual(db) {
     const cs = db.conteos.filter(c => c.insumo_id === i.id).sort((a, b) => a.fecha < b.fecha ? 1 : -1);
     const ult = cs[0];
     const comp = db.compras.filter(k => k.insumo_id === i.id && (!ult || k.fecha > ult.fecha)).reduce((a, k) => a + num(k.cantidad), 0);
+    const dsc = db.descartes.filter(k => k.insumo_id === i.id && (!ult || k.fecha > ult.fecha)).reduce((a, k) => a + num(k.cantidad), 0);
     if (i.diario) {
-      const st = r3((ult ? num(ult.cantidad) : 0) + comp);
+      const st = r3((ult ? num(ult.cantidad) : 0) + comp - dsc);
       res[i.id] = { stock: st, contado: ult ? ult.fecha : null, comp, valor: st * num(i.costo), bajo: num(i.minimo) > 0 && st < num(i.minimo) };
     } else {
       const tot = db.compras.filter(k => k.insumo_id === i.id).reduce((a, k) => a + num(k.cantidad), 0);
@@ -428,6 +475,7 @@ function calcular(db) {
   const im = mapa(db.insumos), prods = db.productos;
   const cxf = {}; db.conteos.forEach(c => (cxf[c.fecha] = cxf[c.fecha] || []).push(c));
   const mxf = {}; db.movs.forEach(m => (mxf[m.fecha] = mxf[m.fecha] || []).push(m));
+  const dxf = {}; db.descartes.forEach(x => (dxf[x.fecha] = dxf[x.fecha] || []).push(x));
   const snap = {}; db.cierre.forEach(c => ((snap[c.fecha] = snap[c.fecha] || {})[c.producto_id] = c));
   const principales = new Set(prods.filter(p => p.activo).map(p => p.insumo_id));
   const dias = db.dias.slice().sort((a, b) => a.fecha < b.fecha ? -1 : 1);
@@ -437,21 +485,23 @@ function calcular(db) {
     for (const c of (cxf[d.fecha] || [])) {
       const i = im[c.insumo_id]; if (!i) continue;
       const prev = last[i.id], quedo = num(c.cantidad);
-      let antes = null, compro = 0, uso = null;
+      let antes = null, compro = 0, uso = null, desc = 0, usoV = null;
       if (!d.inicial) {
         antes = prev ? prev.cant : 0;
-        compro = db.compras.filter(k => k.insumo_id === i.id && k.fecha <= d.fecha && (!prev || k.fecha > prev.fecha)).reduce((a, k) => a + num(k.cantidad), 0);
-        uso = r3(antes + compro - quedo); if (uso < 0) raro = true;
+        const enRango = k => k.insumo_id === i.id && k.fecha <= d.fecha && (!prev || k.fecha > prev.fecha);
+        compro = db.compras.filter(enRango).reduce((a, k) => a + num(k.cantidad), 0);
+        desc = r3(db.descartes.filter(enRango).reduce((a, k) => a + num(k.cantidad), 0));
+        uso = r3(antes + compro - quedo); usoV = r3(uso - desc); if (usoV < 0) raro = true;
       }
       last[i.id] = { cant: quedo, fecha: d.fecha };
-      usos[i.id] = { i, antes, compro, quedo, uso };
+      usos[i.id] = { i, antes, compro, quedo, uso, desc, usoV };
     }
     const ventas = [], esperado = {};
     let venta = 0, costo = 0;
     if (!d.inicial) {
       for (const p of prods) {
         const u = usos[p.insumo_id]; if (!u) continue;
-        const n = r3(u.uso * num(p.rinde));
+        const n = r3(u.usoV * num(p.rinde));
         if (!n && !p.activo) continue;
         const s = (snap[d.fecha] || {})[p.id];
         const precio = s ? num(s.precio) : num(p.precio), cu = s ? num(s.costo_unit) : costoActual(db, p);
@@ -463,22 +513,24 @@ function calcular(db) {
     // Control: insumos de receta que se cuentan a diario
     const controles = [];
     for (const id in esperado) {
-      const u = usos[id]; if (!u || u.uso == null || principales.has(Number(id))) continue;
-      const dif = r3(u.uso - esperado[id]);
-      if (Math.abs(dif) >= 0.01) controles.push({ i: u.i, uso: u.uso, esperado: r3(esperado[id]), dif });
+      const u = usos[id]; if (!u || u.usoV == null || principales.has(Number(id))) continue;
+      const dif = r3(u.usoV - esperado[id]);
+      if (Math.abs(dif) >= 0.01) controles.push({ i: u.i, uso: u.usoV, esperado: r3(esperado[id]), dif });
     }
     ventas.sort((a, b) => a.p.orden - b.p.orden || a.p.id - b.p.id);
     const movs = mxf[d.fecha] || [], tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto'), ef = num(d.efectivo);
-    res.push({ fecha: d.fecha, cerrado: d.cerrado, inicial: d.inicial, efectivo: ef, transf: tT, gastos: tG,
-      aCobrar: venta, costo, ganancia: venta - costo, ventas, usos: Object.values(usos).sort((a, b) => a.i.orden - b.i.orden || a.i.id - b.i.id),
+    const perdida = d.inicial ? 0 : Object.values(usos).reduce((a, u) => a + u.desc * num(u.i.costo), 0);
+    const descs = dxf[d.fecha] || [];
+    res.push({ fecha: d.fecha, cerrado: d.cerrado, inicial: d.inicial, efectivo: ef, transf: tT, gastos: tG, descs, perdida,
+      aCobrar: venta, costo, ganancia: venta - costo - perdida, ventas, usos: Object.values(usos).sort((a, b) => a.i.orden - b.i.orden || a.i.id - b.i.id),
       controles, movs, raro, dif: d.inicial ? null : r3(ef + tT + tG - venta) });
   }
-  const sinCierre = Object.keys(mxf).filter(f => !db.dias.some(d => d.fecha === f)).sort().map(f => ({ fecha: f, sinCierre: true, movs: mxf[f], transf: suma(mxf[f], 'transferencia'), gastos: suma(mxf[f], 'gasto') }));
+  const sinCierre = [...new Set([...Object.keys(mxf), ...Object.keys(dxf)])].filter(f => !db.dias.some(d => d.fecha === f)).sort().map(f => ({ fecha: f, sinCierre: true, movs: mxf[f] || [], descs: dxf[f] || [], transf: suma(mxf[f] || [], 'transferencia'), gastos: suma(mxf[f] || [], 'gasto') }));
   const conVenta = res.filter(r => !r.inicial);
-  const tot = { aCobrar: 0, costo: 0, ganancia: 0, efectivo: 0, transf: 0, gastos: 0, dif: 0, dias: conVenta.length };
+  const tot = { aCobrar: 0, costo: 0, ganancia: 0, perdida: 0, efectivo: 0, transf: 0, gastos: 0, dif: 0, dias: conVenta.length };
   const porProd = {};
   conVenta.forEach(r => {
-    tot.aCobrar += r.aCobrar; tot.costo += r.costo; tot.ganancia += r.ganancia; tot.efectivo += r.efectivo; tot.transf += r.transf; tot.gastos += r.gastos; tot.dif += r.dif;
+    tot.aCobrar += r.aCobrar; tot.costo += r.costo; tot.ganancia += r.ganancia; tot.perdida += r.perdida; tot.efectivo += r.efectivo; tot.transf += r.transf; tot.gastos += r.gastos; tot.dif += r.dif;
     r.ventas.forEach(v => { const x = porProd[v.p.id] = porProd[v.p.id] || { p: v.p, n: 0, venta: 0, costo: 0 }; x.n += v.n; x.venta += v.venta; x.costo += v.costo; });
   });
   return { dias: res, sinCierre, tot, porProd: Object.values(porProd).filter(x => x.n).sort((a, b) => b.venta - a.venta) };
@@ -507,7 +559,10 @@ function vistaAdmin() {
 
 function tabDias(C) {
   const t = C.tot, ult = ls.get(kUltimo());
-  const aviso = avisoComprar() + (ult ? `<div class="alerta">💾 Tenés un conteo sin guardar del <b>${fechaCorta(ult)}</b>. <a href="#" onclick="abrirCierre('${ult}');return false">Seguir cargándolo</a></div>` : '');
+  const noVistos = S.db.descartes.filter(x => !x.visto);
+  const fNV = [...new Set(noVistos.map(x => x.fecha))].sort().reverse();
+  const avisoDesc = noVistos.length ? `<div class="alerta">🗑️ <b>La empleada cargó ${noVistos.length} descarte${noVistos.length === 1 ? '' : 's'} nuevo${noVistos.length === 1 ? '' : 's'}:</b> ${fNV.map(f => `<a href="#" onclick="verDia('${f}');return false">${fechaCorta(f)}</a>`).join(' · ')}</div>` : '';
+  const aviso = avisoComprar() + avisoDesc + (ult ? `<div class="alerta">💾 Tenés un conteo sin guardar del <b>${fechaCorta(ult)}</b>. <a href="#" onclick="abrirCierre('${ult}');return false">Seguir cargándolo</a></div>` : '');
   if (!S.db.dias.length && !C.sinCierre.length) {
     return aviso + `<div class="card"><h2>Empezar la temporada</h2><p class="muted">Primero cargá el <b>stock inicial</b>: lo que hay de cada insumo antes de empezar a vender. Podés elegir la fecha.</p>
       <button class="btn" onclick="abrirCierre()">Cargar stock inicial</button></div>`;
@@ -520,7 +575,8 @@ function tabDias(C) {
       <div class="kpi"><span>Efectivo</span><b>${plata(t.efectivo)}</b></div>
       <div class="kpi"><span>Transferencias</span><b>${plata(t.transf)}</b></div>
       <div class="kpi"><span>Gastos de caja</span><b>${plata(t.gastos)}</b></div>
-      <div class="kpi ${Math.round(t.dif) < 0 ? 'mal' : 'bien'}"><span>Diferencia</span><b>${Math.round(t.dif) < 0 ? '−' + plata(-t.dif) : plata(t.dif)}</b></div>
+      ${t.perdida ? `<div class="kpi"><span>Pérdida por descartes</span><b>${plata(t.perdida)}</b></div>` : ''}
+      <div class="kpi ${Math.round(t.dif) < 0 ? 'mal' : 'bien'} ${t.perdida ? '' : 'full'}"><span>Diferencia</span><b>${Math.round(t.dif) < 0 ? '−' + plata(-t.dif) : plata(t.dif)}</b></div>
     </div></div>
     <button class="btn sec" style="margin-bottom:12px" onclick="abrirCierre()">+ Cargar un conteo</button>
     ${lista.map(d => {
@@ -531,7 +587,7 @@ function tabDias(C) {
       return `<button class="dia ${mal ? 'mal' : ''}" onclick="verDia('${d.fecha}')"><div class="l1"><b>${fechaCorta(d.fecha)}</b>${chip}</div>
         ${d.inicial ? '<div class="l2"><span>Conteo de arranque</span></div>' :
         `<div class="l2"><span>Vendido ${plata(d.aCobrar)}</span><span>Entregó ${plata(d.efectivo + d.transf)}</span></div>
-         <div class="l2" style="margin-top:4px"><span>${d.gastos ? '⚠️ Gastos ' + plata(d.gastos) + ' ' : ''}${d.controles.length || d.raro ? '⚠️ Revisar' : ''}</span>${difHtml(d.dif)}</div>`}</button>`;
+         <div class="l2" style="margin-top:4px"><span>${d.gastos ? '💸 ' + plata(d.gastos) + ' ' : ''}${d.descs.length ? '🗑️' + (d.descs.some(x => !x.visto) ? '<b style="color:var(--rojo)">•</b>' : '') + ' ' : ''}${d.controles.length || d.raro ? '⚠️' : ''}</span>${difHtml(d.dif)}</div>`}</button>`;
     }).join('')}`;
 }
 function verDia(f) { S.dia = f; S.vista = 'dia'; render(); window.scrollTo(0, 0); }
@@ -539,6 +595,7 @@ function verDia(f) { S.dia = f; S.vista = 'dia'; render(); window.scrollTo(0, 0)
 function vistaDiaAdmin(C) {
   const f = S.dia, d = C.dias.find(x => x.fecha === f), sc = C.sinCierre.find(x => x.fecha === f);
   const movs = d ? d.movs : sc ? sc.movs : [], tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto');
+  const dDescs = S.db.descartes.filter(x => x.fecha === f);
   let h = `<a class="back" href="#" onclick="S.vista='inicio';render();return false">← Días</a>
     <div class="card"><h2>${fechaLarga(f)}</h2>`;
   if (!d) h += `<div class="alerta" style="margin:0">Este día todavía no tiene conteo ni cierre.</div>`;
@@ -551,9 +608,10 @@ function vistaDiaAdmin(C) {
       <div class="kpi full ${Math.round(d.dif) < 0 ? 'mal' : 'bien'}"><span>Diferencia</span><b>${difHtml(d.dif)}</b></div>
       <div class="kpi"><span>Vendido</span><b>${plata(d.aCobrar)}</b></div>
       <div class="kpi"><span>Costo</span><b>${plata(d.costo)}</b></div>
-      <div class="kpi full bien"><span>Ganancia del día</span><b>${plata(d.ganancia)}</b></div></div>`;
+      ${d.perdida ? `<div class="kpi full"><span>Pérdida por descartes</span><b>${plata(d.perdida)}</b></div>` : ''}
+      <div class="kpi full bien"><span>Ganancia del día${d.perdida ? ' (ya descontada la pérdida)' : ''}</span><b>${plata(d.ganancia)}</b></div></div>`;
   h += `</div>`;
-  if (d && d.controles.length) h += `<div class="alerta"><b>⚠️ Control de receta</b>${d.controles.map(c => `<br>• <b>${esc(c.i.nombre)}</b>: se usaron ${cant(c.uso)}, según lo vendido tendrían que ser ${cant(c.esperado)} → <b>${c.dif > 0 ? cant(c.dif) + ' de más' : cant(-c.dif) + ' de menos'}</b>`).join('')}</div>`;
+  if (d && d.controles.length) h += `<details class="ctrl"><summary>⚠️ ${d.controles.length} aviso${d.controles.length === 1 ? '' : 's'} de control (ver)</summary>${d.controles.map(c => `<div>• <b>${esc(c.i.nombre)}</b>: se usaron ${cant(c.uso)}, según lo vendido tendrían que ser ${cant(c.esperado)} → ${c.dif > 0 ? cant(c.dif) + ' de más' : cant(-c.dif) + ' de menos'}</div>`).join('')}<div class="muted" style="margin-top:6px">Es solo informativo: no cambia la plata ni el stock.</div></details>`;
   if (d && d.raro) h += `<div class="alerta">⚠️ Hay insumos con uso negativo (quedó más de lo que había). Seguramente falta cargar una compra o hay un error en el conteo.</div>`;
   if (d && !d.inicial) {
     h += `<div class="card"><h2>Ventas</h2><table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th><th>Ganancia</th></tr></thead><tbody>
@@ -561,21 +619,28 @@ function vistaDiaAdmin(C) {
       </tbody><tfoot><tr><td>Total</td><td></td><td>${plata(d.aCobrar)}</td><td>${plata(d.ganancia)}</td></tr></tfoot></table></div>`;
   }
   if (d) {
-    h += `<div class="card"><h2>${d.inicial ? 'Stock inicial' : 'Insumos'}</h2><table class="t"><thead><tr><th>Insumo</th>${d.inicial ? '<th>Había</th>' : '<th>Antes</th><th>Compró</th><th>Quedó</th><th>Usó</th>'}</tr></thead><tbody>
+    const hayD = d.usos.some(u => u.desc);
+    h += `<div class="card"><h2>${d.inicial ? 'Stock inicial' : 'Insumos'}</h2><table class="t"><thead><tr><th>Insumo</th>${d.inicial ? '<th>Había</th>' : '<th>Antes</th><th>Compró</th><th>Quedó</th>' + (hayD ? '<th>Desc.</th>' : '') + '<th>Vendió</th>'}</tr></thead><tbody>
       ${d.usos.map(u => d.inicial ? `<tr><td>${esc(u.i.nombre)}</td><td>${cant(u.quedo)}</td></tr>` :
-        `<tr class="${u.uso < 0 ? 'warn' : ''}"><td>${esc(u.i.nombre)}</td><td>${cant(u.antes)}</td><td>${u.compro ? cant(u.compro) : ''}</td><td>${cant(u.quedo)}</td><td><b>${cant(u.uso)}</b></td></tr>`).join('')}
+        `<tr class="${u.usoV < 0 ? 'warn' : ''}"><td>${esc(u.i.nombre)}</td><td>${cant(u.antes)}</td><td>${u.compro ? cant(u.compro) : ''}</td><td>${cant(u.quedo)}</td>${hayD ? `<td>${u.desc ? cant(u.desc) : ''}</td>` : ''}<td><b>${cant(u.usoV)}</b></td></tr>`).join('')}
       </tbody></table></div>`;
   }
   h += `<div class="card"><h2>Transferencias <span class="tot">${plata(tT)}</span></h2>${listaMovs(movs, 'transferencia', true)}
       <button class="btn sec" style="margin-top:10px" onclick="formMov('transferencia', null, '${f}')">+ Agregar transferencia</button></div>
     <div class="card"><h2>Gastos de caja <span class="tot">${plata(tG)}</span></h2>${tG ? `<div class="gasto">${listaMovs(movs, 'gasto', true)}</div>` : listaMovs(movs, 'gasto', true)}
       <button class="btn sec" style="margin-top:10px" onclick="formMov('gasto', null, '${f}')">+ Agregar gasto</button></div>
+    <div class="card"><h2>Descartes ${d && d.perdida ? `<span class="tot">${plata(d.perdida)}</span>` : ''}</h2>${listaDesc(dDescs, true)}
+      ${dDescs.some(x => !x.visto) ? `<button class="btn ok" style="margin-top:10px" onclick="marcarVisto('${f}')">✓ Marcar como visto</button>` : ''}
+      <button class="btn sec" style="margin-top:10px" onclick="formDesc(null, '${f}')">+ Agregar descarte</button></div>
     <div class="card" style="display:grid;gap:10px">
       <button class="btn" onclick="abrirCierre('${f}', {volverDia:true})">${d ? 'Corregir conteo / efectivo' : 'Cargar conteo de este día'}</button>
       ${d && d.cerrado && !d.inicial ? `<button class="btn sec" onclick="reabrir('${f}')">Reabrir día (la empleada puede corregir)</button>` : ''}
       ${d ? `<button class="btn rojo" onclick="borrarCierre('${f}')">Borrar el conteo de este día</button>` : ''}
     </div>`;
   return h;
+}
+async function marcarVisto(f) {
+  try { await rpc('pileta_adm_descartes_visto', { p_pin: S.pin, p_fecha: f }); toast('Visto ✓'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 async function reabrir(f) {
   if (!await confirmar('¿Reabrir el día?', 'La empleada va a poder corregir transferencias, gastos y volver a cerrar.', 'Sí, reabrir')) return;
@@ -827,6 +892,7 @@ function tabMas(C) {
       • <b>Usado</b> = conteo anterior + compras − conteo de hoy, por insumo.<br>
       • <b>Vendido</b> = lo usado del insumo principal × rinde (ej. panes → superpanchos). Se cobra con el precio de la carta.<br>
       • <b>Costo</b> = insumo principal + receta + extra fijo, con el costo de la última compra.<br>
+      • <b>Descartes</b>: lo que se tira (ej. panes duros) se descuenta del stock pero no cuenta como vendido; su costo aparece como pérdida.<br>
       • <b>Control</b>: si un insumo de la receta (ej. salchichas) se usó más o menos de lo que dice lo vendido, te avisa.<br>
       • <b>Diferencia</b> = efectivo + transferencias + gastos − vendido. En rojo si falta. La empleada no la ve.</div></div>
     <button class="btn sec" onclick="cargarAdmin()">↻ Actualizar datos</button>`;
@@ -845,13 +911,14 @@ function descargarExcel() {
   const fx = f => { const [y, m, d] = f.split('-'); return `${d}/${m}/${y}`; };
   const R = n => Math.round(n);
   const resumen = [...C.dias.map(d => ({ Fecha: fx(d.fecha), Estado: d.inicial ? 'Stock inicial' : d.cerrado ? 'Cerrado' : 'Reabierto',
-    Vendido: d.inicial ? '' : R(d.aCobrar), Costo: d.inicial ? '' : R(d.costo), Ganancia: d.inicial ? '' : R(d.ganancia),
+    Vendido: d.inicial ? '' : R(d.aCobrar), Costo: d.inicial ? '' : R(d.costo), 'Pérdida descartes': d.inicial ? '' : R(d.perdida), Ganancia: d.inicial ? '' : R(d.ganancia),
     Efectivo: d.efectivo, Transferencias: d.transf, 'Gastos de caja': d.gastos, 'Total entregado': d.efectivo + d.transf, Diferencia: d.inicial ? '' : R(d.dif) })),
-    ...C.sinCierre.map(d => ({ Fecha: fx(d.fecha), Estado: 'Sin cerrar', Vendido: '', Costo: '', Ganancia: '', Efectivo: '', Transferencias: d.transf, 'Gastos de caja': d.gastos, 'Total entregado': '', Diferencia: '' }))];
+    ...C.sinCierre.map(d => ({ Fecha: fx(d.fecha), Estado: 'Sin cerrar', Vendido: '', Costo: '', 'Pérdida descartes': '', Ganancia: '', Efectivo: '', Transferencias: d.transf, 'Gastos de caja': d.gastos, 'Total entregado': '', Diferencia: '' }))];
   const t = C.tot;
-  resumen.push({ Fecha: 'TOTAL', Estado: '', Vendido: R(t.aCobrar), Costo: R(t.costo), Ganancia: R(t.ganancia), Efectivo: t.efectivo, Transferencias: t.transf, 'Gastos de caja': t.gastos, 'Total entregado': t.efectivo + t.transf, Diferencia: R(t.dif) });
+  resumen.push({ Fecha: 'TOTAL', Estado: '', Vendido: R(t.aCobrar), Costo: R(t.costo), 'Pérdida descartes': R(t.perdida), Ganancia: R(t.ganancia), Efectivo: t.efectivo, Transferencias: t.transf, 'Gastos de caja': t.gastos, 'Total entregado': t.efectivo + t.transf, Diferencia: R(t.dif) });
   const ventas = []; C.dias.filter(d => !d.inicial).forEach(d => d.ventas.filter(v => v.n).forEach(v => ventas.push({ Fecha: fx(d.fecha), Producto: v.p.nombre, Cantidad: v.n, Precio: v.precio, Venta: R(v.venta), 'Costo unit.': R(v.cu), Costo: R(v.costo), Ganancia: R(v.venta - v.costo) })));
-  const usos = []; C.dias.forEach(d => d.usos.forEach(u => usos.push({ Fecha: fx(d.fecha), Insumo: u.i.nombre, Unidad: u.i.unidad, Antes: u.antes ?? '', Compró: u.compro || '', Quedó: u.quedo, Usó: u.uso ?? '' })));
+  const usos = []; C.dias.forEach(d => d.usos.forEach(u => usos.push({ Fecha: fx(d.fecha), Insumo: u.i.nombre, Unidad: u.i.unidad, Antes: u.antes ?? '', Compró: u.compro || '', Quedó: u.quedo, Descartado: u.desc || '', Vendido: u.usoV ?? '' })));
+  const desc = S.db.descartes.slice().sort((a, b) => a.hora < b.hora ? -1 : 1).map(x => ({ Fecha: fx(x.fecha), Hora: horaDe(x.hora), Insumo: im[x.insumo_id] ? im[x.insumo_id].nombre : '?', Cantidad: num(x.cantidad), Unidad: im[x.insumo_id] ? im[x.insumo_id].unidad : '', Motivo: x.motivo, Cargó: x.quien === 'admin' ? 'Joana' : 'Empleada', 'Costo aprox.': im[x.insumo_id] ? R(num(x.cantidad) * num(im[x.insumo_id].costo)) : '' }));
   const ctr = []; C.dias.forEach(d => d.controles.forEach(c => ctr.push({ Fecha: fx(d.fecha), Insumo: c.i.nombre, Usado: c.uso, 'Según lo vendido': c.esperado, Diferencia: c.dif })));
   const movs = S.db.movs.slice().sort((a, b) => a.hora < b.hora ? -1 : 1);
   const tr = movs.filter(m => m.tipo === 'transferencia').map(m => ({ Fecha: fx(m.fecha), Hora: horaDe(m.hora), 'Quién pagó': m.texto, Monto: num(m.monto) }));
@@ -866,9 +933,10 @@ function descargarExcel() {
   const insu = S.db.insumos.map(i => ({ Categoría: i.categoria, Insumo: i.nombre, Unidad: i.unidad, 'Costo unit.': num(i.costo), 'Stock actual': i.diario ? stk[i.id].stock : '', 'Valor stock': i.diario ? R(stk[i.id].valor) : '', 'Stock mínimo': num(i.minimo) || '', 'Se cuenta a diario': i.diario ? 'Sí' : 'No', Activo: i.activo ? 'Sí' : 'No' }));
   const wb = XLSX.utils.book_new();
   const hoja = (rows, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '': 'Sin datos' }]); if (anchos) ws['!cols'] = anchos.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
-  hoja(resumen, 'Resumen por día', [12, 13, 12, 12, 12, 12, 15, 15, 16, 12]);
+  hoja(resumen, 'Resumen por día', [12, 13, 12, 12, 16, 12, 12, 15, 15, 16, 12]);
   hoja(ventas, 'Ventas', [12, 28, 10, 10, 12, 11, 12, 12]);
-  hoja(usos, 'Uso de insumos', [12, 32, 16, 8, 9, 8, 8]);
+  hoja(usos, 'Uso de insumos', [12, 32, 16, 8, 9, 8, 11, 9]);
+  hoja(desc, 'Descartes', [12, 8, 30, 10, 14, 34, 10, 12]);
   hoja(ctr, 'Controles', [12, 28, 10, 16, 12]);
   hoja(tr, 'Transferencias', [12, 8, 28, 12]);
   hoja(ga, 'Gastos', [12, 8, 30, 12]);
