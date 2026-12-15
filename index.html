@@ -397,6 +397,28 @@ function costoActual(db, p) {
   return pr + recetaDe(db, p.id).reduce((a, r) => a + num(r.cantidad) * (im[r.insumo_id] ? num(im[r.insumo_id].costo) : 0), 0) + num(p.extra);
 }
 
+// Stock actual: último conteo + compras posteriores (los que no se cuentan: total comprado)
+function stockActual(db) {
+  const res = {};
+  for (const i of db.insumos) {
+    const cs = db.conteos.filter(c => c.insumo_id === i.id).sort((a, b) => a.fecha < b.fecha ? 1 : -1);
+    const ult = cs[0];
+    const comp = db.compras.filter(k => k.insumo_id === i.id && (!ult || k.fecha > ult.fecha)).reduce((a, k) => a + num(k.cantidad), 0);
+    if (i.diario) {
+      const st = r3((ult ? num(ult.cantidad) : 0) + comp);
+      res[i.id] = { stock: st, contado: ult ? ult.fecha : null, comp, valor: st * num(i.costo), bajo: num(i.minimo) > 0 && st < num(i.minimo) };
+    } else {
+      const tot = db.compras.filter(k => k.insumo_id === i.id).reduce((a, k) => a + num(k.cantidad), 0);
+      res[i.id] = { stock: null, comprado: tot, valor: 0, bajo: false };
+    }
+  }
+  return res;
+}
+function avisoComprar() {
+  const st = stockActual(S.db), l = S.db.insumos.filter(i => i.activo && st[i.id].bajo);
+  return l.length ? `<div class="alerta" style="background:var(--rojo-bg);color:var(--rojo)"><b>🛒 Hay que comprar:</b> ${l.map(i => `${esc(i.nombre)} (quedan ${cant(st[i.id].stock)}, mínimo ${cant(num(i.minimo))})`).join(' · ')}</div>` : '';
+}
+
 // Insumo usado = conteo anterior + compras − conteo de hoy. Ventas = uso del insumo principal × rinde.
 function calcular(db) {
   const im = mapa(db.insumos), prods = db.productos;
@@ -481,7 +503,7 @@ function vistaAdmin() {
 
 function tabDias(C) {
   const t = C.tot, ult = ls.get(kUltimo());
-  const aviso = ult ? `<div class="alerta">💾 Tenés un conteo sin guardar del <b>${fechaCorta(ult)}</b>. <a href="#" onclick="abrirCierre('${ult}');return false">Seguir cargándolo</a></div>` : '';
+  const aviso = avisoComprar() + (ult ? `<div class="alerta">💾 Tenés un conteo sin guardar del <b>${fechaCorta(ult)}</b>. <a href="#" onclick="abrirCierre('${ult}');return false">Seguir cargándolo</a></div>` : '');
   if (!S.db.dias.length && !C.sinCierre.length) {
     return aviso + `<div class="card"><h2>Empezar la temporada</h2><p class="muted">Primero cargá el <b>stock inicial</b>: lo que hay de cada insumo antes de empezar a vender. Podés elegir la fecha.</p>
       <button class="btn" onclick="abrirCierre()">Cargar stock inicial</button></div>`;
@@ -718,16 +740,25 @@ async function guardarProd() {
 // ---------------- Insumos ----------------
 function tabInsumos() {
   const usados = new Set(S.db.productos.filter(p => p.activo).map(p => p.insumo_id)), enReceta = new Set(S.db.receta.map(r => r.insumo_id));
-  return `<div class="card"><h2>Insumos</h2>
-    <div class="muted" style="margin-bottom:6px">Lo que se compra y se cuenta. El costo se actualiza solo con cada compra (última compra), o lo podés poner a mano.</div>
-    ${agrupar(S.db.insumos).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => `<div class="item" onclick="formIns(${i.id})" style="cursor:pointer;${i.activo ? '' : 'opacity:.5'}">
+  const st = stockActual(S.db), totVal = S.db.insumos.filter(i => i.activo && i.diario).reduce((a, i) => a + st[i.id].valor, 0);
+  return avisoComprar() + `<div class="card"><h2>Mercadería en stock <span class="tot">${plata(totVal)}</span></h2>
+    <div class="muted">Stock = último conteo + compras posteriores. Valor = stock × costo de la última compra.</div></div>
+    <div class="card"><h2>Insumos</h2>
+    ${agrupar(S.db.insumos).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => {
+      const s = st[i.id];
+      const linea = i.diario
+        ? `<b style="color:${s.bajo ? 'var(--rojo)' : 'var(--texto)'}">Stock: ${cant(s.stock)} ${esc(i.unidad)}</b>${s.bajo ? ' ⚠️' : ''} · ${s.contado ? 'contado ' + fechaCorta(s.contado) + (s.comp ? ' + compras' : '') : 'sin contar todavía'}${num(i.minimo) ? ' · mín. ' + cant(num(i.minimo)) : ''}`
+        : `No se cuenta · comprado en total: ${cant(s.comprado)} ${esc(i.unidad)}`;
+      return `<div class="item" onclick="formIns(${i.id})" style="cursor:pointer;${i.activo ? '' : 'opacity:.5'}">
       <div class="q"><div><b>${esc(i.nombre)}</b>${i.activo ? '' : ' (oculto)'}</div>
-      <div class="muted">${esc(i.unidad)} · ${i.diario ? 'se cuenta a diario' : '<b>no</b> se cuenta'}${usados.has(i.id) ? '' : enReceta.has(i.id) ? ' · control de receta' : (i.diario ? ' · <span style="color:var(--amarillo)">no lo usa ningún producto</span>' : '')}</div></div>
-      <div class="m">${plata(num(i.costo))}</div><span class="edit">✎</span></div>`).join('')).join('')}
+      <div class="muted" style="white-space:normal">${linea}</div>
+      <div class="muted" style="white-space:normal">Costo ${plata(num(i.costo))} c/u${i.diario && s.valor ? ' · valor ' + plata(s.valor) : ''}${usados.has(i.id) ? '' : enReceta.has(i.id) ? ' · control de receta' : (i.diario ? ' · <span style="color:var(--amarillo)">no lo usa ningún producto</span>' : '')}</div></div>
+      <span class="edit">✎</span></div>`;
+    }).join('')).join('')}
     <button class="btn sec" style="margin-top:12px" onclick="formIns()">+ Agregar insumo</button></div>`;
 }
 function formIns(id) {
-  const i = id != null ? S.db.insumos.find(x => x.id === id) : { nombre: '', categoria: '', unidad: 'unidades', costo: '', diario: true, activo: true };
+  const i = id != null ? S.db.insumos.find(x => x.id === id) : { nombre: '', categoria: '', unidad: 'unidades', costo: '', diario: true, activo: true, minimo: 0 };
   window.__insId = id ?? null;
   const cats = [...new Set(S.db.insumos.map(x => x.categoria).filter(Boolean))];
   modal(`<h3>${id != null ? 'Editar' : 'Nuevo'} insumo</h3>
@@ -737,6 +768,7 @@ function formIns(id) {
     <label class="f">Se cuenta en…</label><input class="in" id="iUni" value="${esc(i.unidad)}" placeholder="Ej: unidades, botellas, bolsas, kg">
     <label class="f">Costo por unidad $</label><input class="in" id="iCos" inputmode="decimal" value="${i.costo === '' ? '' : num(i.costo)}">
     <div class="muted" style="margin-top:6px">Se actualiza solo cuando cargás una compra con $.</div>
+    <label class="f">Stock mínimo (aviso de "hay que comprar")</label><input class="in" id="iMin" inputmode="decimal" value="${num(i.minimo) ? coma(i.minimo) : ''}" placeholder="0 = sin aviso">
     <label class="chk"><input type="checkbox" id="iDia" ${i.diario ? 'checked' : ''}><span><b>Se cuenta todos los días</b><br>Aparece en el cierre de la empleada.</span></label>
     <label class="chk"><input type="checkbox" id="iAct" ${i.activo ? 'checked' : ''}><span><b>Activo</b><br>Si lo destildás, deja de aparecer (no se borra).</span></label>
     <div class="acc"><button class="btn" onclick="guardarIns()">Guardar</button><button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
@@ -745,7 +777,9 @@ async function guardarIns() {
   const costo = leerPlata($('#iCos').value);
   if (!$('#iNom').value.trim()) return toast('Falta el nombre', true);
   if (costo !== null && (isNaN(costo) || costo < 0)) return toast('Revisá el costo', true);
-  const p = { nombre: $('#iNom').value.trim(), categoria: $('#iCat').value.trim(), unidad: $('#iUni').value.trim(), costo: costo || 0, diario: $('#iDia').checked, activo: $('#iAct').checked };
+  const minimo = leerCant($('#iMin').value);
+  if (minimo !== null && (isNaN(minimo) || minimo < 0)) return toast('Revisá el stock mínimo', true);
+  const p = { nombre: $('#iNom').value.trim(), categoria: $('#iCat').value.trim(), unidad: $('#iUni').value.trim(), costo: costo || 0, diario: $('#iDia').checked, activo: $('#iAct').checked, minimo: minimo || 0 };
   if (window.__insId != null) p.id = window.__insId;
   try { await rpc('pileta_adm_insumo', { p_pin: S.pin, p }); cerrarModal(); toast('Insumo guardado ✓'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
@@ -803,7 +837,8 @@ function descargarExcel() {
   const prov = Object.values(pv).sort((a, b) => b['Total comprado'] - a['Total comprado']);
   const carta = S.db.productos.map(p => ({ Categoría: p.categoria, Producto: p.nombre, Precio: num(p.precio), 'Insumo principal': im[p.insumo_id] ? im[p.insumo_id].nombre : '', Rinde: num(p.rinde),
     Receta: recetaDe(S.db, p.id).map(r => cant(num(r.cantidad)) + ' ' + (im[r.insumo_id] ? im[r.insumo_id].nombre : '?')).join(' + '), 'Extra $': num(p.extra), 'Costo actual': R(costoActual(S.db, p)), 'Ganancia actual': R(num(p.precio) - costoActual(S.db, p)), Activo: p.activo ? 'Sí' : 'No' }));
-  const insu = S.db.insumos.map(i => ({ Categoría: i.categoria, Insumo: i.nombre, Unidad: i.unidad, 'Costo unit.': num(i.costo), 'Se cuenta a diario': i.diario ? 'Sí' : 'No', Activo: i.activo ? 'Sí' : 'No' }));
+  const stk = stockActual(S.db);
+  const insu = S.db.insumos.map(i => ({ Categoría: i.categoria, Insumo: i.nombre, Unidad: i.unidad, 'Costo unit.': num(i.costo), 'Stock actual': i.diario ? stk[i.id].stock : '', 'Valor stock': i.diario ? R(stk[i.id].valor) : '', 'Stock mínimo': num(i.minimo) || '', 'Se cuenta a diario': i.diario ? 'Sí' : 'No', Activo: i.activo ? 'Sí' : 'No' }));
   const wb = XLSX.utils.book_new();
   const hoja = (rows, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '': 'Sin datos' }]); if (anchos) ws['!cols'] = anchos.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
   hoja(resumen, 'Resumen por día', [12, 13, 12, 12, 12, 12, 15, 15, 16, 12]);
@@ -815,7 +850,7 @@ function descargarExcel() {
   hoja(co, 'Compras', [12, 24, 18, 11, 30, 10, 16, 12, 12]);
   hoja(prov, 'Proveedores', [26, 9, 15, 12, 12]);
   hoja(carta, 'Carta', [10, 26, 10, 30, 7, 30, 9, 12, 14, 7]);
-  hoja(insu, 'Insumos', [10, 32, 16, 12, 18, 7]);
+  hoja(insu, 'Insumos', [10, 32, 16, 12, 12, 12, 12, 18, 7]);
   XLSX.writeFile(wb, `Cantina_pileta_${hoy()}.xlsx`);
   toast('Excel descargado ✓');
 }
