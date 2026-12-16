@@ -135,10 +135,13 @@
   .fechaC .in{flex:0 0 auto;width:auto;padding:9px 10px;font-size:15px}
   .fechaC .muted{font-weight:600}
   .prods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 10px}
-  .prod{position:relative;border:1.5px solid var(--linea);background:#fff;border-radius:14px;padding:10px 6px;min-height:76px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13.5px;font-weight:600;line-height:1.15;text-align:center}
+  .prod{cursor:pointer;user-select:none;position:relative;border:1.5px solid var(--linea);background:#fff;border-radius:14px;padding:10px 6px;min-height:76px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13.5px;font-weight:600;line-height:1.15;text-align:center}
   .prod b{color:var(--azul);font-size:13px}
   .prod:active{transform:scale(.96)}
   .prod.on{border-color:var(--verde);background:var(--verde-bg)}
+  .prod u{position:absolute;top:-8px;left:-6px;background:var(--rojo);color:#fff;text-decoration:none;font-weight:800;border-radius:50%;width:30px;height:30px;line-height:30px;font-size:16px;box-shadow:0 1px 3px rgba(0,0,0,.25);cursor:pointer}
+  .vaciar{border:0;background:var(--rojo-bg);color:var(--rojo);font-weight:700;font-size:13px;border-radius:10px;padding:6px 10px}
+  .modal h3 .vaciar{margin-left:8px;vertical-align:middle}
   .prod i{position:absolute;top:-7px;right:-5px;background:var(--verde);color:#fff;font-style:normal;font-weight:800;border-radius:12px;min-width:24px;height:24px;line-height:24px;font-size:13px;padding:0 6px}
   .item.anulada .q b,.item.anulada .m{text-decoration:line-through;opacity:.6}
   .totcobro{display:flex;justify-content:space-between;font-size:18px;margin-top:10px;padding-top:10px;border-top:2px solid var(--linea)}
@@ -346,7 +349,7 @@ function pintarCobro() {
   const c = carrito(), pm = mapa(S.emp.productos), { t } = totCarrito(), md = window.__medio;
   if (!Object.keys(c).length) { cerrarModal(); render(); return; }
   const nom = $('#cNom') ? $('#cNom').value : '', paga = $('#cPaga') ? $('#cPaga').value : '';
-  el.innerHTML = `<h3>Cobrar</h3>
+  el.innerHTML = `<h3>Cobrar <button class="vaciar" onclick="vaciarCarrito()">✕ Vaciar</button></h3>
     ${Object.keys(c).filter(k => pm[k]).map(k => `<div class="item"><div class="q"><div><b>${esc(pm[k].nombre)}</b></div><div class="muted">${plata(num(pm[k].precio))} c/u</div></div>
       <div class="row"><button class="edit" onclick="sumar(${k},-1)">−</button><b style="min-width:26px;text-align:center">${c[k]}</b><button class="edit" onclick="sumar(${k},1)">+</button></div></div>`).join('')}
     <div class="totcobro">Total <b>${plata(t)}</b></div>
@@ -355,12 +358,11 @@ function pintarCobro() {
       <button class="btn ${md === 'transferencia' ? '' : 'sec'}" onclick="window.__medio='transferencia';pintarCobro()">📲 Transferencia</button></div>
     ${md === 'transferencia' ? `<label class="f">¿Quién transfirió? (nombre)</label><input class="in" id="cNom" maxlength="80" placeholder="Ej: María Pérez" value="${esc(nom)}">`
       : `<label class="f">Paga con $ (opcional, para calcular el vuelto)</label><input class="in" id="cPaga" inputmode="decimal" placeholder="Ej: 10000" value="${esc(paga)}" oninput="vuelto()"><div id="cVuelto" class="muted" style="margin-top:6px"></div>`}
-    <div class="acc"><button class="btn ok" onclick="cobrar()">Cobrar ${plata(t)}</button>
-      <button class="btn sec" onclick="vaciarCarrito()">Vaciar</button></div>`;
+    <div class="acc"><button class="btn ok" onclick="cobrar()">Cobrar ${plata(t)}</button></div>`;
   vuelto();
 }
 function vuelto() { const el = $('#cVuelto'); if (!el) return; const p = leerPlata($('#cPaga').value), { t } = totCarrito(); el.innerHTML = p > 0 ? (p >= t ? `Vuelto: <b>${plata(p - t)}</b>` : `<span style="color:var(--rojo)">Faltan ${plata(t - p)}</span>`) : ''; }
-async function vaciarCarrito() { if (!await confirmar('¿Vaciar?', 'Se borra lo que estabas por cobrar.', 'Sí, vaciar', true)) return abrirCobro(); setCarrito({}); render(); }
+async function vaciarCarrito() { const enCobro = !!$('#cobro'); if (!await confirmar('¿Vaciar?', 'Se saca todo lo que estabas por cobrar.', 'Sí, vaciar', true)) { if (enCobro) abrirCobro(); return; } setCarrito({}); render(); }
 let cobrando = false;
 async function cobrar() {
   if (cobrando) return;
@@ -414,9 +416,10 @@ function vistaEmp() {
   }
   const c = carrito(), tc = totCarrito();
   const grid = agrupar(d.productos).map(g => `<div class="cat">${esc(g.n || 'Otros')}</div><div class="prods">${g.l.map(p => `
-    <button class="prod ${c[p.id] ? 'on' : ''}" onclick="sumar(${p.id},1)">${c[p.id] ? `<i>${c[p.id]}</i>` : ''}<span>${esc(p.nombre)}</span><b>${plata(num(p.precio))}</b></button>`).join('')}</div>`).join('');
+    <div class="prod ${c[p.id] ? 'on' : ''}" role="button" onclick="sumar(${p.id},1)">${c[p.id] ? `<i>${c[p.id]}</i><u onclick="event.stopPropagation();sumar(${p.id},-1)" aria-label="Sacar uno">${c[p.id] > 1 ? '−' : '✕'}</u>` : ''}<span>${esc(p.nombre)}</span><b>${plata(num(p.precio))}</b></div>`).join('')}</div>`).join('');
   return cab + `<main>${selFecha}
-    <div class="card"><h2>Vender <span class="muted" style="font-weight:500;font-size:13px">tocá para sumar</span></h2>${grid}</div>
+    <div class="card"><h2>Vender ${tc.n ? `<button class="vaciar" onclick="vaciarCarrito()">✕ Vaciar todo</button>` : '<span class="muted" style="font-weight:500;font-size:13px">tocá para sumar</span>'}</h2>${grid}
+      ${tc.n ? '<div class="muted" style="margin-top:2px">Para sacar uno, tocá el botón rojo de la esquina del producto.</div>' : ''}</div>
     <div class="card"><h2>Ventas de hoy <span class="muted" style="font-weight:600">${nV}</span></h2>${resumen}<div style="margin-top:6px">${listaVentas(d.ventas, true)}</div></div>
     <div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', true)}
       <button class="btn sec" style="margin-top:8px;min-height:44px;padding:10px" onclick="formMov('gasto')">+ Gasto</button>
