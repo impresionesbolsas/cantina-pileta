@@ -131,6 +131,19 @@
   details.ctrl{background:var(--amarillo-bg);color:#6b4a00;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
   details.ctrl summary{font-weight:700;cursor:pointer}
   details.ctrl div{margin-top:6px}
+  .fechaC{display:flex;align-items:center;gap:10px;padding:10px 12px}
+  .fechaC .in{flex:0 0 auto;width:auto;padding:9px 10px;font-size:15px}
+  .fechaC .muted{font-weight:600}
+  .prods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 10px}
+  .prod{position:relative;border:1.5px solid var(--linea);background:#fff;border-radius:14px;padding:10px 6px;min-height:76px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13.5px;font-weight:600;line-height:1.15;text-align:center}
+  .prod b{color:var(--azul);font-size:13px}
+  .prod:active{transform:scale(.96)}
+  .prod.on{border-color:var(--verde);background:var(--verde-bg)}
+  .prod i{position:absolute;top:-7px;right:-5px;background:var(--verde);color:#fff;font-style:normal;font-weight:800;border-radius:12px;min-width:24px;height:24px;line-height:24px;font-size:13px;padding:0 6px}
+  .item.anulada .q b,.item.anulada .m{text-decoration:line-through;opacity:.6}
+  .totcobro{display:flex;justify-content:space-between;font-size:18px;margin-top:10px;padding-top:10px;border-top:2px solid var(--linea)}
+  details.cont{border-top:1px solid var(--linea);padding:10px 0}
+  details.cont summary{cursor:pointer}
 </style>
 </head>
 <body>
@@ -232,7 +245,7 @@ async function entrar() {
   catch (e) { pinTmp = ''; pintarDots(); toast(e.message, true); }
 }
 function salir() { ls.del('pileta_pin'); S.pin = S.rol = null; S.db = S.emp = null; cerrarModal(); pantallaLogin(); }
-function iniciar() { S.vista = 'inicio'; if (S.rol === 'admin') { S.tab = 'dias'; cargarAdmin(); } else cargarEmp(); }
+function iniciar() { S.vista = 'inicio'; S.tab = 'dias'; if (S.rol === 'admin') cargarAdmin(); else if (S.rol === 'presidente') cargarPres(); else cargarEmp(); }
 function topbar(titulo, sub) {
   return `<div class="top"><h1>${titulo}<small>${sub || ''}</small></h1><button onclick="salir()">Salir</button></div>`;
 }
@@ -242,13 +255,15 @@ function topbar(titulo, sub) {
 // =====================================================================
 async function cargarEmp() {
   try { S.emp = await rpc('pileta_emp_dia', { p_pin: S.pin, p_fecha: S.fecha }); render(); }
-  catch (e) { toast(e.message, true); if (/PIN/.test(e.message)) salir(); }
+  catch (e) { toast(e.message, true); if (/PIN|permiso/.test(e.message)) salir(); }
 }
 function cambiarFecha(v) { if (!v) return; S.fecha = v; S.vista = 'inicio'; cargarEmp(); }
 const suma = (movs, tipo) => movs.filter(m => m.tipo === tipo).reduce((a, m) => a + num(m.monto), 0);
 function insumosLista() { return S.rol === 'admin' ? S.db.insumos.filter(i => i.activo && i.diario) : S.emp.insumos; }
 function nombreIns(id) { const i = (S.rol === 'admin' ? S.db.insumos : S.emp.insumos).find(x => x.id === id); return i ? i.nombre : '?'; }
 function unidadIns(id) { const i = (S.rol === 'admin' ? S.db.insumos : S.emp.insumos).find(x => x.id === id); return i ? i.unidad : ''; }
+function prodLista() { return S.rol === 'admin' ? S.db.productos : S.emp.productos; }
+function nombreProd(id) { const p = prodLista().find(x => x.id === id); return p ? p.nombre : '?'; }
 function listaDesc(descs, editable) {
   if (!descs.length) return '<div class="vacio">Sin descartes</div>';
   return descs.map(d => `<div class="item"><div class="q"><div><b>${esc(nombreIns(d.insumo_id))}: ${cant(num(d.cantidad))} ${esc(unidadIns(d.insumo_id))}</b></div>
@@ -285,49 +300,143 @@ async function borrarDesc() {
 }
 function listaMovs(movs, tipo, editable) {
   const l = movs.filter(m => m.tipo === tipo);
-  if (!l.length) return `<div class="vacio">${tipo === 'gasto' ? 'Sin gastos' : 'Todavía no hay transferencias'}</div>`;
+  if (!l.length) return `<div class="vacio">${tipo === 'gasto' ? 'Sin gastos' : 'Sin transferencias extra'}</div>`;
   return l.map(m => `<div class="item"><div class="q"><div><b>${esc(m.texto)}</b></div><div class="muted">${horaDe(m.hora)}</div></div>
     <div class="m">${plata(num(m.monto))}</div>${editable ? `<button class="edit" onclick="formMov('${tipo}', ${m.id})">✎</button>` : ''}</div>`).join('');
 }
-function vistaEmp() {
-  const d = S.emp, movs = d.movs, tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto');
-  const cab = topbar('🏊 Bar Pileta', 'Hola! Cargá lo del día');
-  const selFecha = `<div class="card"><label class="f" style="margin-top:0">Día</label>
-    <input class="in" type="date" value="${S.fecha}" max="${hoy()}" onchange="cambiarFecha(this.value)">
-    <div class="muted" style="margin-top:6px">${fechaLarga(S.fecha)}</div></div>`;
-  if (d.cerrado) {
-    return cab + `<main>${selFecha}<div class="okbox">✓ Día cerrado<br><span style="font-weight:500;font-size:14px">Si hay que corregir algo, avisale a Joana.</span></div>
-      <div class="card"><h2>Entregaste</h2>
-        <div class="kpis"><div class="kpi"><span>Efectivo</span><b>${plata(num(d.efectivo))}</b></div>
-        <div class="kpi"><span>Transferencias</span><b>${plata(tT)}</b></div>
-        ${tG ? `<div class="kpi full"><span>Gastos pagados con la caja</span><b>${plata(tG)}</b></div>` : ''}</div></div>
-      <div class="card"><h2>Transferencias <span class="tot">${plata(tT)}</span></h2>${listaMovs(movs, 'transferencia', false)}</div>
-      ${tG ? `<div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', false)}</div>` : ''}
-      ${d.descartes.length ? `<div class="card"><h2>Descartes</h2>${listaDesc(d.descartes, false)}</div>` : ''}</main>`;
-  }
-  return cab + `<main>${selFecha}
-    <div class="grid3">
-      <button class="btn big" onclick="formMov('transferencia')"><b>+</b>Transferencia</button>
-      <button class="btn big sec" onclick="formMov('gasto')"><b>+</b>Gasto</button>
-      <button class="btn big sec" onclick="formDesc()"><b>+</b>Descarte</button>
-    </div>
-    <div class="card"><h2>Transferencias <span class="tot">${plata(tT)}</span></h2>${listaMovs(movs, 'transferencia', true)}</div>
-    <div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', true)}
-      <div class="muted" style="margin-top:6px">Solo si tuviste que comprar algo con plata de la caja (ej. hielo).</div></div>
-    <div class="card"><h2>Descartes</h2>${listaDesc(d.descartes, true)}
-      <div class="muted" style="margin-top:6px">Lo que se tiró o se arruinó (ej. panes duros, helados derretidos).</div></div>
-  </main>
-  <div class="fixbar"><button class="btn ok" onclick="abrirCierre(S.fecha)">Cerrar el día →</button></div>`;
+
+// ---------------- Ventas registradas ----------------
+function totVentas(ventas) { let ef = 0, tr = 0; ventas.filter(v => !v.anulada).forEach(v => v.medio === 'efectivo' ? ef += num(v.total) : tr += num(v.total)); return { ef, tr }; }
+function itemsDe(v) { return v.items || (S.db ? S.db.venta_items.filter(it => it.venta_id === v.id) : []); }
+function resumenVenta(v) { return itemsDe(v).map(it => cant(num(it.cantidad)) + ' ' + esc(nombreProd(it.producto_id))).join(' · '); }
+function listaVentas(ventas, abrible) {
+  if (!ventas.length) return '<div class="vacio">Todavía no hay ventas</div>';
+  return ventas.slice().reverse().map(v => `<div class="item ${v.anulada ? 'anulada' : ''}" ${abrible ? `onclick="verVenta(${v.id})" style="cursor:pointer"` : ''}>
+    <div class="q"><div><b>${horaDe(v.hora)}</b> · ${v.medio === 'efectivo' ? '💵 Efectivo' : '📲 Transf.' + (v.nombre ? ' ' + esc(v.nombre) : '')}</div>
+    <div class="muted" style="white-space:normal">${resumenVenta(v)}${v.anulada ? ` · <b style="color:var(--rojo)">ANULADA</b>: ${esc(v.anulada_motivo)}${S.rol === 'admin' && v.anulada_por ? ' (' + (v.anulada_por === 'admin' ? 'vos' : 'la empleada') + ', ' + horaDe(v.anulada_hora) + ')' : ''}` : ''}</div></div>
+    <div class="m">${plata(num(v.total))}</div></div>`).join('');
+}
+function verVenta(id) {
+  const lista = S.rol === 'admin' ? S.db.ventas : S.emp.ventas, v = lista.find(x => x.id === id); if (!v) return;
+  const cerrada = S.rol !== 'admin' && S.emp.cerrado;
+  modal(`<h3>Venta de las ${horaDe(v.hora)}</h3>
+    <div class="muted">${v.medio === 'efectivo' ? 'Efectivo' : 'Transferencia' + (v.nombre ? ' de ' + esc(v.nombre) : '')}${v.anulada ? ' · <b style="color:var(--rojo)">ANULADA</b>' : ''}</div>
+    <div style="margin-top:10px">${itemsDe(v).map(it => `<div class="item"><div class="q"><div>${cant(num(it.cantidad))} × ${esc(nombreProd(it.producto_id))}</div></div><div class="m">${plata(num(it.cantidad) * num(it.precio))}</div></div>`).join('')}
+    <div class="item"><div class="q"><b>Total</b></div><div class="m">${plata(num(v.total))}</div></div></div>
+    ${v.anulada ? `<div class="alerta" style="margin-top:10px">Motivo: ${esc(v.anulada_motivo)}</div>` : cerrada ? '' : `
+      <label class="f">Si está mal, anulala y cargala de nuevo. Motivo:</label>
+      <input class="in" id="anMot" maxlength="100" placeholder="Ej: me equivoqué de producto">
+      <div class="acc"><button class="btn rojo" onclick="anularVenta(${v.id})">Anular venta</button></div>`}
+    <div class="acc"><button class="btn sec" onclick="cerrarModal()">Cerrar</button></div>`);
+}
+async function anularVenta(id) {
+  const mot = $('#anMot').value.trim(); if (!mot) return toast('Escribí por qué se anula', true);
+  try { await rpc('pileta_venta_anular', { p_pin: S.pin, p_id: id, p_motivo: mot }); cerrarModal(); toast('Venta anulada'); refrescar(); } catch (e) { toast(e.message, true); }
 }
 
-// Transferencia / gasto (empleada y Joana)
+// Carrito (queda guardado en el celular por si se cierra la página)
+const kCarrito = () => 'pileta_carrito_' + S.fecha;
+function carrito() { try { return JSON.parse(ls.get(kCarrito())) || {}; } catch (e) { return {}; } }
+function setCarrito(c) { Object.keys(c).forEach(k => { if (!(c[k] > 0)) delete c[k]; }); if (Object.keys(c).length) ls.set(kCarrito(), JSON.stringify(c)); else ls.del(kCarrito()); }
+function sumar(id, n) { const c = carrito(); c[id] = (c[id] || 0) + n; setCarrito(c); if ($('#capa').innerHTML) pintarCobro(); else render(); }
+function totCarrito() { const c = carrito(), pm = mapa(S.emp.productos); let n = 0, t = 0; for (const k in c) { if (!pm[k]) continue; n += c[k]; t += c[k] * num(pm[k].precio); } return { n, t }; }
+function abrirCobro() { window.__medio = window.__medio || 'efectivo'; modal('<div id="cobro"></div>'); pintarCobro(); }
+function pintarCobro() {
+  const el = $('#cobro'); if (!el) return;
+  const c = carrito(), pm = mapa(S.emp.productos), { t } = totCarrito(), md = window.__medio;
+  if (!Object.keys(c).length) { cerrarModal(); render(); return; }
+  const nom = $('#cNom') ? $('#cNom').value : '', paga = $('#cPaga') ? $('#cPaga').value : '';
+  el.innerHTML = `<h3>Cobrar</h3>
+    ${Object.keys(c).filter(k => pm[k]).map(k => `<div class="item"><div class="q"><div><b>${esc(pm[k].nombre)}</b></div><div class="muted">${plata(num(pm[k].precio))} c/u</div></div>
+      <div class="row"><button class="edit" onclick="sumar(${k},-1)">−</button><b style="min-width:26px;text-align:center">${c[k]}</b><button class="edit" onclick="sumar(${k},1)">+</button></div></div>`).join('')}
+    <div class="totcobro">Total <b>${plata(t)}</b></div>
+    <div class="grid2" style="margin:12px 0 0">
+      <button class="btn ${md === 'efectivo' ? '' : 'sec'}" onclick="window.__medio='efectivo';pintarCobro()">💵 Efectivo</button>
+      <button class="btn ${md === 'transferencia' ? '' : 'sec'}" onclick="window.__medio='transferencia';pintarCobro()">📲 Transferencia</button></div>
+    ${md === 'transferencia' ? `<label class="f">¿Quién transfirió? (nombre)</label><input class="in" id="cNom" maxlength="80" placeholder="Ej: María Pérez" value="${esc(nom)}">`
+      : `<label class="f">Paga con $ (opcional, para calcular el vuelto)</label><input class="in" id="cPaga" inputmode="decimal" placeholder="Ej: 10000" value="${esc(paga)}" oninput="vuelto()"><div id="cVuelto" class="muted" style="margin-top:6px"></div>`}
+    <div class="acc"><button class="btn ok" onclick="cobrar()">Cobrar ${plata(t)}</button>
+      <button class="btn sec" onclick="vaciarCarrito()">Vaciar</button></div>`;
+  vuelto();
+}
+function vuelto() { const el = $('#cVuelto'); if (!el) return; const p = leerPlata($('#cPaga').value), { t } = totCarrito(); el.innerHTML = p > 0 ? (p >= t ? `Vuelto: <b>${plata(p - t)}</b>` : `<span style="color:var(--rojo)">Faltan ${plata(t - p)}</span>`) : ''; }
+async function vaciarCarrito() { if (!await confirmar('¿Vaciar?', 'Se borra lo que estabas por cobrar.', 'Sí, vaciar', true)) return abrirCobro(); setCarrito({}); render(); }
+let cobrando = false;
+async function cobrar() {
+  if (cobrando) return;
+  const c = carrito(), md = window.__medio, nom = $('#cNom') ? $('#cNom').value.trim() : '';
+  if (md === 'transferencia' && !nom) return toast('Escribí el nombre de quien transfirió', true);
+  const items = Object.keys(c).map(k => ({ producto_id: Number(k), cantidad: c[k] }));
+  cobrando = true;
+  try { await rpc('pileta_venta_guardar', { p_pin: S.pin, p_fecha: S.fecha, p_medio: md, p_nombre: nom, p_items: items });
+    setCarrito({}); window.__medio = 'efectivo'; cerrarModal(); toast('Venta guardada ✓'); cargarEmp(); }
+  catch (e) { toast(e.message + ' — la venta NO se guardó, probá de nuevo', true); }
+  finally { cobrando = false; }
+}
+
+// Cierre de caja (solo efectivo)
+function abrirCaja(fecha) {
+  const admin = S.rol === 'admin', f = fecha || S.fecha;
+  let ventas, movs, efectivo = '';
+  if (admin) { ventas = S.db.ventas.filter(v => v.fecha === f); movs = S.db.movs.filter(m => m.fecha === f); const d = S.db.dias.find(x => x.fecha === f); if (d) efectivo = String(num(d.efectivo)); }
+  else { ventas = S.emp.ventas; movs = S.emp.movs; }
+  const tv = totVentas(ventas), tG = suma(movs, 'gasto');
+  window.__cajaF = f;
+  modal(`<h3>${admin ? 'Efectivo del día' : 'Cerrar caja'}</h3><div class="muted">${fechaLarga(f)}</div>
+    <div class="kpis" style="margin-top:12px"><div class="kpi"><span>Ventas en efectivo</span><b>${plata(tv.ef)}</b></div><div class="kpi"><span>Ventas por transferencia</span><b>${plata(tv.tr)}</b></div>
+    ${tG ? `<div class="kpi full"><span>Gastos pagados con la caja</span><b>${plata(tG)}</b></div>` : ''}</div>
+    <label class="f">Efectivo que ${admin ? 'entregó' : 'entregás'} $</label><input class="in" id="cajaEf" inputmode="decimal" placeholder="Ej: 45000" value="${esc(efectivo)}">
+    ${admin ? '' : '<div class="muted" style="margin-top:8px">Después de cerrar no vas a poder cargar más ventas en este día.</div>'}
+    <div class="acc"><button class="btn ok" onclick="guardarCaja()">${admin ? 'Guardar' : 'Cerrar caja ✓'}</button><button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
+}
+async function guardarCaja() {
+  const ef = leerPlata($('#cajaEf').value), admin = S.rol === 'admin', f = window.__cajaF;
+  if (ef === null || isNaN(ef) || ef < 0) return toast('Poné el efectivo (si no hay, 0)', true);
+  if (!admin && Object.keys(carrito()).length) return toast('Tenés una venta sin cobrar: cobrala o vaciala antes de cerrar', true);
+  if (!admin && !await confirmar('¿Cerrar la caja?', `Entregás ${plata(ef)} en efectivo. Después no vas a poder cambiarlo.`, 'Sí, cerrar caja')) return abrirCaja(f);
+  try { await rpc('pileta_cerrar_caja', { p_pin: S.pin, p_fecha: f, p_efectivo: ef }); cerrarModal(); toast(admin ? 'Guardado ✓' : 'Caja cerrada ✓'); refrescar(); } catch (e) { toast(e.message, true); }
+}
+
+function vistaEmp() {
+  const d = S.emp, movs = d.movs, tG = suma(movs, 'gasto'), tv = totVentas(d.ventas), nV = d.ventas.filter(v => !v.anulada).length;
+  const cab = topbar('🏊 Bar Pileta', 'Hola! Cargá lo del día');
+  const selFecha = `<div class="card fechaC"><input class="in" type="date" value="${S.fecha}" max="${hoy()}" onchange="cambiarFecha(this.value)"><div class="muted">${fechaLarga(S.fecha)}</div></div>`;
+  const resumen = `<div class="kpis"><div class="kpi"><span>💵 Efectivo</span><b>${plata(tv.ef)}</b></div><div class="kpi"><span>📲 Transferencias</span><b>${plata(tv.tr)}</b></div></div>`;
+  const stockBtn = `<button class="btn sec" style="margin-bottom:12px" onclick="abrirCierre(S.fecha)">📦 Conteo de stock (semanal)</button>`;
+  if (d.cerrado) {
+    return cab + `<main>${selFecha}<div class="okbox">✓ Caja cerrada<br><span style="font-weight:500;font-size:14px">Si hay que corregir algo, avisale a Joana.</span></div>
+      <div class="card"><h2>Ventas <span class="muted" style="font-weight:600">${nV}</span></h2>${resumen}
+        <div class="kpis" style="margin-top:8px"><div class="kpi full"><span>Efectivo entregado</span><b>${plata(num(d.efectivo))}</b></div></div></div>
+      <div class="card"><h2>Detalle</h2>${listaVentas(d.ventas, true)}</div>
+      ${tG ? `<div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', false)}</div>` : ''}
+      ${d.descartes.length ? `<div class="card"><h2>Descartes</h2>${listaDesc(d.descartes, false)}</div>` : ''}
+      ${stockBtn}</main>`;
+  }
+  const c = carrito(), tc = totCarrito();
+  const grid = agrupar(d.productos).map(g => `<div class="cat">${esc(g.n || 'Otros')}</div><div class="prods">${g.l.map(p => `
+    <button class="prod ${c[p.id] ? 'on' : ''}" onclick="sumar(${p.id},1)">${c[p.id] ? `<i>${c[p.id]}</i>` : ''}<span>${esc(p.nombre)}</span><b>${plata(num(p.precio))}</b></button>`).join('')}</div>`).join('');
+  return cab + `<main>${selFecha}
+    <div class="card"><h2>Vender <span class="muted" style="font-weight:500;font-size:13px">tocá para sumar</span></h2>${grid}</div>
+    <div class="card"><h2>Ventas de hoy <span class="muted" style="font-weight:600">${nV}</span></h2>${resumen}<div style="margin-top:6px">${listaVentas(d.ventas, true)}</div></div>
+    <div class="card"><h2>Gastos <span class="tot">${plata(tG)}</span></h2>${listaMovs(movs, 'gasto', true)}
+      <button class="btn sec" style="margin-top:8px;min-height:44px;padding:10px" onclick="formMov('gasto')">+ Gasto</button>
+      <div class="muted" style="margin-top:6px">Solo si tuviste que comprar algo con plata de la caja (ej. hielo).</div></div>
+    <div class="card"><h2>Descartes</h2>${listaDesc(d.descartes, true)}
+      <button class="btn sec" style="margin-top:8px;min-height:44px;padding:10px" onclick="formDesc()">+ Descarte</button>
+      <div class="muted" style="margin-top:6px">Lo que se tiró o se arruinó (ej. panes duros, helados derretidos).</div></div>
+    ${stockBtn}
+  </main>
+  <div class="fixbar">${tc.n ? `<button class="btn ok" onclick="abrirCobro()">🛒 ${cant(tc.n)} · Cobrar ${plata(tc.t)}</button>` : `<button class="btn" onclick="abrirCaja()">Cerrar caja →</button>`}</div>`;
+}
+
+// Transferencia (ajuste de Joana) / gasto
 function formMov(tipo, id, fechaAdmin) {
   const movs = S.rol === 'admin' ? S.db.movs : S.emp.movs;
   const m = id != null ? movs.find(x => x.id === id) : null;
   const esG = tipo === 'gasto';
   window.__movCtx = { tipo, id: id ?? null, fecha: m ? m.fecha : (fechaAdmin || S.fecha) };
-  modal(`<h3>${m ? 'Corregir' : 'Nueva'} ${esG ? 'gasto' : 'transferencia'}</h3>
-    <div class="muted">${fechaLarga(window.__movCtx.fecha)}</div>
+  modal(`<h3>${m ? 'Corregir' : 'Nueva'} ${esG ? 'gasto' : 'transferencia extra'}</h3>
+    <div class="muted">${fechaLarga(window.__movCtx.fecha)}${esG ? '' : ' · solo para transferencias que no están en ninguna venta'}</div>
     <label class="f">Monto $</label><input class="in" id="mMonto" inputmode="decimal" placeholder="Ej: 4000" value="${m ? num(m.monto) : ''}">
     <label class="f">${esG ? '¿Qué se compró?' : '¿Quién pagó? (nombre)'}</label>
     <input class="in" id="mTexto" placeholder="${esG ? 'Ej: Hielo 2 bolsas' : 'Ej: María Pérez'}" value="${m ? esc(m.texto) : ''}" maxlength="80">
@@ -349,73 +458,75 @@ async function borrarMov() {
   if (!await confirmar('¿Borrar?', 'Se borra este movimiento.', 'Sí, borrar', true)) return formMov(c.tipo, c.id);
   try { await rpc('pileta_mov_borrar', { p_pin: S.pin, p_id: c.id }); toast('Borrado'); refrescar(); } catch (e) { toast(e.message, true); }
 }
-function refrescar() { S.rol === 'admin' ? cargarAdmin() : cargarEmp(); }
+function refrescar() { S.rol === 'admin' ? cargarAdmin() : S.rol === 'presidente' ? cargarPres() : cargarEmp(); }
 
-// ---------------- Conteo / cierre del día ----------------
-// El borrador se guarda en el celular mientras se escribe (por fecha).
-const kBorr = f => 'pileta_borr2_' + S.rol + '_' + f;
-const kUltimo = () => 'pileta_borr2_ultimo_' + S.rol;
+// ---------------- Conteo de stock (semanal) / conteo viejo ----------------
+// modo 'stock': conteo semanal. modo 'viejo': corregir días de antes (conteo diario + efectivo).
+const kBorr = f => 'pileta_borr3_' + S.rol + '_' + f;
+const kUltimo = () => 'pileta_borr3_ultimo_' + S.rol;
 function leerBorr(f) { try { return JSON.parse(ls.get(kBorr(f))); } catch(e) { return null; } }
 function abrirCierre(fecha, opts) {
   opts = opts || {};
-  const admin = S.rol === 'admin';
-  // Joana: si no se indica fecha, abre el último borrador sin guardar (o hoy)
+  const admin = S.rol === 'admin', modo = opts.modo || 'stock';
   const f = fecha || (admin && ls.get(kUltimo())) || hoy();
   const previo = S.cierre;
   let insumos, conteos = {}, efectivo = null, inicial = false, cerradoYa = false;
   if (admin) {
     insumos = S.db.insumos.filter(i => i.activo && i.diario);
-    S.db.conteos.filter(c => c.fecha === f).forEach(c => conteos[c.insumo_id] = num(c.cantidad));
-    const d = S.db.dias.find(x => x.fecha === f);
-    if (d) { efectivo = num(d.efectivo); inicial = !!d.inicial; cerradoYa = true; }
-    else inicial = !S.db.dias.length;
+    if (modo === 'viejo') {
+      S.db.conteos.filter(c => c.fecha === f).forEach(c => conteos[c.insumo_id] = num(c.cantidad));
+      const d = S.db.dias.find(x => x.fecha === f);
+      if (d) { efectivo = num(d.efectivo); inicial = !!d.inicial; cerradoYa = true; }
+    } else {
+      S.db.stock_conteos.filter(c => c.fecha === f).forEach(c => conteos[c.insumo_id] = num(c.cantidad));
+      cerradoYa = Object.keys(conteos).length > 0;
+    }
   } else insumos = S.emp.insumos;
-  const borr = leerBorr(f);
+  const borr = leerBorr(f + modo);
   let valores, ef;
   if (borr) { valores = borr.valores; ef = borr.efectivo; if (admin && borr.inicial != null) inicial = borr.inicial; }
   else if (cerradoYa) { valores = Object.fromEntries(Object.entries(conteos).map(([k, v]) => [k, coma(v)])); ef = efectivo != null ? String(efectivo) : ''; }
-  else if (opts.mantener && previo) { valores = previo.valores; ef = previo.efectivo; }   // cambió la fecha: no se pierde lo escrito
+  else if (opts.mantener && previo) { valores = previo.valores; ef = previo.efectivo; }
   else { valores = {}; ef = ''; }
-  if (opts.mantener && previo && previo.fecha !== f) ls.del(kBorr(previo.fecha));
-  S.cierre = { fecha: f, insumos, valores, efectivo: ef, inicial, cerradoYa, volverDia: !!opts.volverDia };
+  if (opts.mantener && previo && previo.fecha !== f) ls.del(kBorr(previo.fecha + previo.modo));
+  S.cierre = { fecha: f, modo, insumos, valores, efectivo: ef, inicial, cerradoYa, volverDia: !!opts.volverDia, volverTab: opts.volverTab || null };
   if (opts.mantener) guardarBorr();
   S.vista = 'cierre'; render(); window.scrollTo(0, 0);
 }
-function guardarBorr() { const c = S.cierre; ls.set(kBorr(c.fecha), JSON.stringify({ valores: c.valores, efectivo: c.efectivo, inicial: c.inicial })); ls.set(kUltimo(), c.fecha); }
+function guardarBorr() { const c = S.cierre; ls.set(kBorr(c.fecha + c.modo), JSON.stringify({ valores: c.valores, efectivo: c.efectivo, inicial: c.inicial })); if (c.modo === 'stock') ls.set(kUltimo(), c.fecha); }
 function setVal(id, v) { S.cierre.valores[id] = v; guardarBorr(); }
 function setEf(v) { S.cierre.efectivo = v; guardarBorr(); actualizarResumenCierre(); }
 function setInicial(v) { S.cierre.inicial = v; guardarBorr(); }
 function actualizarResumenCierre() {
   const el = $('#resCierre'); if (!el) return;
-  const movs = S.rol === 'admin' ? S.db.movs.filter(m => m.fecha === S.cierre.fecha) : S.emp.movs;
+  const movs = S.db.movs.filter(m => m.fecha === S.cierre.fecha);
   const ef = leerPlata(S.cierre.efectivo) || 0, tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto');
   el.innerHTML = `<div class="kpis"><div class="kpi"><span>Efectivo</span><b>${plata(ef)}</b></div><div class="kpi"><span>Transferencias</span><b>${plata(tT)}</b></div>
     ${tG ? `<div class="kpi"><span>Gastos</span><b>${plata(tG)}</b></div>` : ''}<div class="kpi ${tG ? '' : 'full'}"><span>Total entregado</span><b>${plata(ef + tT)}</b></div></div>`;
 }
 function agrupar(lista) { const cats = []; lista.forEach(p => { let g = cats.find(x => x.n === p.categoria); if (!g) cats.push(g = { n: p.categoria, l: [] }); g.l.push(p); }); return cats; }
 function vistaCierre() {
-  const c = S.cierre, admin = S.rol === 'admin';
-  return topbar(admin ? 'Conteo del día' : 'Cerrar el día', fechaLarga(c.fecha)) + `<main>
+  const c = S.cierre, admin = S.rol === 'admin', viejo = c.modo === 'viejo';
+  return topbar(viejo ? 'Conteo del día (anterior)' : 'Conteo de stock', fechaLarga(c.fecha)) + `<main>
     <a class="back" href="#" onclick="volverDeCierre();return false">← Volver</a>
     ${admin ? `<div class="card"><label class="f" style="margin-top:0">Fecha</label>
-      <input class="in" type="date" value="${c.fecha}" onchange="abrirCierre(this.value, {mantener:true, volverDia:S.cierre.volverDia})">
-      <label class="chk"><input type="checkbox" ${c.inicial ? 'checked' : ''} onchange="setInicial(this.checked)">
-      <span><b>Es stock inicial</b><br>Marcalo solo en el primer conteo de la temporada (ese día no se calcula venta).</span></label>
-      ${c.cerradoYa ? '<div class="alerta" style="margin:12px 0 0">Este día ya tiene conteo: si guardás, se reemplaza.</div>' : ''}
-      <div class="muted" style="margin-top:10px">💾 Lo que escribís queda guardado como borrador en este celular hasta que toques "Guardar conteo".</div></div>`
-      : `<div class="alerta">Contá lo que <b>quedó</b> de cada cosa. Si una botella o bolsa está abierta, poné la parte (ej. <b>0,5</b>).</div>`}
+      <input class="in" type="date" value="${c.fecha}" onchange="abrirCierre(this.value, {mantener:true, modo:S.cierre.modo, volverDia:S.cierre.volverDia, volverTab:S.cierre.volverTab})">
+      ${viejo ? `<label class="chk"><input type="checkbox" ${c.inicial ? 'checked' : ''} onchange="setInicial(this.checked)">
+      <span><b>Es stock inicial</b><br>Ese día no se calcula venta.</span></label>` : ''}
+      ${c.cerradoYa ? '<div class="alerta" style="margin:12px 0 0">Esta fecha ya tiene conteo: si guardás, se reemplaza.</div>' : ''}
+      <div class="muted" style="margin-top:10px">💾 Lo que escribís queda guardado como borrador en este celular hasta que toques "Guardar".</div></div>` : ''}
+    <div class="alerta">Contá lo que <b>hay ahora</b> de cada cosa. Si una botella o bolsa está abierta, poné la parte (ej. <b>0,5</b>).</div>
     <div class="card">${agrupar(c.insumos).map(g => `<div class="cat">${esc(g.n || 'Otros')}</div>` + g.l.map(p => `
       <div class="cnt"><div class="n"><b>${esc(p.nombre)}</b><span>${esc(p.unidad)}</span></div>
       <input inputmode="decimal" placeholder="0" value="${esc(c.valores[p.id] ?? '')}" oninput="setVal(${p.id}, this.value)"></div>`).join('')).join('')}</div>
-    <div class="card"><h2>Plata que entregás</h2>
+    ${viejo ? `<div class="card"><h2>Plata entregada</h2>
       <label class="f" style="margin-top:0">Efectivo $</label>
       <input class="in" inputmode="decimal" placeholder="Ej: 45000" value="${esc(c.efectivo)}" oninput="setEf(this.value)">
-      <div class="muted" style="margin:8px 0 12px">Las transferencias se suman solas con lo que anotaste.</div>
-      <div id="resCierre"></div></div>
+      <div id="resCierre" style="margin-top:12px"></div></div>` : ''}
   </main>
-  <div class="fixbar"><button class="btn ok" onclick="confirmarCierre()">${admin ? 'Guardar conteo' : 'Cerrar el día ✓'}</button></div>`;
+  <div class="fixbar"><button class="btn ok" onclick="confirmarCierre()">Guardar conteo</button></div>`;
 }
-function volverDeCierre() { S.vista = S.cierre && S.cierre.volverDia && S.dia ? 'dia' : 'inicio'; render(); }
+function volverDeCierre() { const c = S.cierre; S.vista = c && c.volverDia && S.dia ? 'dia' : 'inicio'; if (c && c.volverTab) S.tab = c.volverTab; render(); }
 async function confirmarCierre() {
   const c = S.cierre, conteos = {}, vacios = [];
   for (const p of c.insumos) {
@@ -424,17 +535,21 @@ async function confirmarCierre() {
     if (isNaN(v) || v < 0) return toast('Revisá el número de: ' + p.nombre, true);
     conteos[p.id] = v;
   }
-  if (vacios.length && !await confirmar('Hay casilleros vacíos', 'Dejaste en blanco: <b>' + vacios.map(esc).join(', ') + '</b>.<br>Se guardan como <b>0</b> (no quedó nada). ¿Seguro?', 'Sí, guardar como 0')) return;
-  const ef = leerPlata(c.efectivo);
-  if (ef === null && !c.inicial) return toast('Poné el efectivo que entregás (si no hay, poné 0)', true);
-  if (ef !== null && (isNaN(ef) || ef < 0)) return toast('Revisá el efectivo', true);
+  if (vacios.length && !await confirmar('Hay casilleros vacíos', 'Dejaste en blanco: <b>' + vacios.map(esc).join(', ') + '</b>.<br>Se guardan como <b>0</b> (no hay nada). ¿Seguro?', 'Sí, guardar como 0')) return;
   const admin = S.rol === 'admin';
-  if (!admin && !await confirmar('¿Cerrar el día?', 'Después no lo vas a poder cambiar. Revisá que el conteo y la plata estén bien.', 'Sí, cerrar el día')) return;
   try {
-    await rpc('pileta_cerrar_dia', { p_pin: S.pin, p_fecha: c.fecha, p_efectivo: ef || 0, p_conteos: conteos, p_inicial: admin ? !!c.inicial : false });
-    ls.del(kBorr(c.fecha)); if (ls.get(kUltimo()) === c.fecha) ls.del(kUltimo());
-    toast(admin ? 'Conteo guardado ✓' : 'Día cerrado ✓');
-    if (admin) { S.dia = c.fecha; S.vista = 'dia'; await cargarAdmin(); } else { S.vista = 'inicio'; cargarEmp(); }
+    if (c.modo === 'viejo') {
+      const ef = leerPlata(c.efectivo);
+      if (ef !== null && (isNaN(ef) || ef < 0)) return toast('Revisá el efectivo', true);
+      await rpc('pileta_cerrar_dia', { p_pin: S.pin, p_fecha: c.fecha, p_efectivo: ef || 0, p_conteos: conteos, p_inicial: !!c.inicial });
+    } else {
+      if (!admin && !await confirmar('¿Guardar el conteo?', 'Revisá que los números estén bien.', 'Sí, guardar')) return;
+      await rpc('pileta_conteo_stock', { p_pin: S.pin, p_fecha: c.fecha, p_conteos: conteos });
+    }
+    ls.del(kBorr(c.fecha + c.modo)); if (ls.get(kUltimo()) === c.fecha) ls.del(kUltimo());
+    toast('Conteo guardado ✓');
+    if (admin) { if (c.modo === 'viejo') { S.dia = c.fecha; S.vista = 'dia'; } else { S.vista = 'inicio'; S.tab = 'insumos'; } await cargarAdmin(); }
+    else { S.vista = 'inicio'; cargarEmp(); }
   } catch (e) { toast(e.message, true); }
 }
 
@@ -445,7 +560,7 @@ async function cargarAdmin() {
   try { S.db = await rpc('pileta_adm_todo', { p_pin: S.pin }); render(); }
   catch (e) { toast(e.message, true); if (/PIN|permiso/.test(e.message)) salir(); }
 }
-const mapa = l => Object.fromEntries(l.map(x => [x.id, x]));
+const mapa = l => Object.fromEntries((l || []).map(x => [x.id, x]));
 function recetaDe(db, pid) { return db.receta.filter(r => r.producto_id === pid); }
 // Costo actual de 1 venta: insumo principal / rinde + receta + extra fijo
 function costoActual(db, p) {
@@ -453,94 +568,141 @@ function costoActual(db, p) {
   const pr = im[p.insumo_id] ? num(im[p.insumo_id].costo) / (num(p.rinde) || 1) : 0;
   return pr + recetaDe(db, p.id).reduce((a, r) => a + num(r.cantidad) * (im[r.insumo_id] ? num(im[r.insumo_id].costo) : 0), 0) + num(p.extra);
 }
-
-// Stock actual: último conteo + compras posteriores (los que no se cuentan: total comprado)
+// Uso de insumos (con control de stock) por las ventas registradas, en un rango de fechas (desde exclusivo, hasta inclusivo)
+function usoVentas(db, desde, hasta) {
+  const im = mapa(db.insumos), pm = mapa(db.productos), vm = mapa(db.ventas), uso = {};
+  for (const it of db.venta_items || []) {
+    const v = vm[it.venta_id]; if (!v || v.anulada) continue;
+    if ((desde && v.fecha <= desde) || (hasta && v.fecha > hasta)) continue;
+    const p = pm[it.producto_id]; if (!p) continue; const n = num(it.cantidad);
+    if (im[p.insumo_id] && im[p.insumo_id].diario) uso[p.insumo_id] = (uso[p.insumo_id] || 0) + n / (num(p.rinde) || 1);
+    for (const r of recetaDe(db, p.id)) if (im[r.insumo_id] && im[r.insumo_id].diario) uso[r.insumo_id] = (uso[r.insumo_id] || 0) + n * num(r.cantidad);
+  }
+  return uso;
+}
+// Todos los conteos (los diarios de antes y los semanales) de un insumo, ordenados
+function conteosDe(db, id) {
+  const l = [...db.conteos.filter(c => c.insumo_id === id).map(c => ({ fecha: c.fecha, cant: num(c.cantidad), tipo: 'viejo' })),
+             ...(db.stock_conteos || []).filter(c => c.insumo_id === id).map(c => ({ fecha: c.fecha, cant: num(c.cantidad), tipo: 'stock' }))];
+  return l.sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : (a.tipo === 'stock' ? 1 : -1));
+}
+const sumaRango = (l, id, desde, hasta) => l.filter(k => k.insumo_id === id && (!desde || k.fecha > desde) && (!hasta || k.fecha <= hasta)).reduce((a, k) => a + num(k.cantidad), 0);
+// Stock esperado de un insumo en una fecha (al cierre de ese día), partiendo del último conteo anterior
+function stockEsperado(db, i, hasta, excluirFecha) {
+  const cs = conteosDe(db, i.id).filter(c => c.fecha < hasta || (c.fecha === hasta && !excluirFecha));
+  const base = cs[cs.length - 1];
+  const desde = base ? base.fecha : null;
+  const st = (base ? base.cant : 0) + sumaRango(db.compras, i.id, desde, hasta) - sumaRango(db.descartes, i.id, desde, hasta) - (usoVentas(db, desde, hasta)[i.id] || 0);
+  return { stock: r3(st), base };
+}
+// Stock actual: último conteo + compras − ventas − descartes posteriores (los que no se controlan: total comprado)
 function stockActual(db) {
-  const res = {};
+  const res = {}, finH = '9999-12-31';
   for (const i of db.insumos) {
-    const cs = db.conteos.filter(c => c.insumo_id === i.id).sort((a, b) => a.fecha < b.fecha ? 1 : -1);
-    const ult = cs[0];
-    const comp = db.compras.filter(k => k.insumo_id === i.id && (!ult || k.fecha > ult.fecha)).reduce((a, k) => a + num(k.cantidad), 0);
-    const dsc = db.descartes.filter(k => k.insumo_id === i.id && (!ult || k.fecha > ult.fecha)).reduce((a, k) => a + num(k.cantidad), 0);
     if (i.diario) {
-      const st = r3((ult ? num(ult.cantidad) : 0) + comp - dsc);
-      res[i.id] = { stock: st, contado: ult ? ult.fecha : null, comp, valor: st * num(i.costo), bajo: num(i.minimo) > 0 && st < num(i.minimo) };
-    } else {
-      const tot = db.compras.filter(k => k.insumo_id === i.id).reduce((a, k) => a + num(k.cantidad), 0);
-      res[i.id] = { stock: null, comprado: tot, valor: 0, bajo: false };
-    }
+      const e = stockEsperado(db, i, finH);
+      res[i.id] = { stock: e.stock, contado: e.base ? e.base.fecha : null, valor: e.stock * num(i.costo), bajo: num(i.minimo) > 0 && e.stock < num(i.minimo) };
+    } else res[i.id] = { stock: null, comprado: sumaRango(db.compras, i.id), valor: 0, bajo: false };
   }
   return res;
+}
+// Resultado de cada conteo semanal: contado vs lo que tendría que haber
+function resultadosConteos(db) {
+  const fechas = [...new Set((db.stock_conteos || []).map(c => c.fecha))].sort().reverse(), im = mapa(db.insumos);
+  return fechas.map(f => {
+    const filas = (db.stock_conteos || []).filter(c => c.fecha === f).map(c => {
+      const i = im[c.insumo_id]; if (!i) return null;
+      const e = stockEsperado(db, i, f, true);
+      const dif = r3(num(c.cantidad) - e.stock);
+      return { i, contado: num(c.cantidad), esperado: e.stock, dif, valor: dif * num(i.costo), sinBase: !e.base };
+    }).filter(Boolean).sort((a, b) => a.i.orden - b.i.orden || a.i.id - b.i.id);
+    return { fecha: f, filas, valor: filas.reduce((a, x) => a + x.valor, 0), primero: filas.every(x => x.sinBase) };
+  });
 }
 function avisoComprar() {
   const st = stockActual(S.db), l = S.db.insumos.filter(i => i.activo && st[i.id].bajo);
   return l.length ? `<div class="alerta" style="background:var(--rojo-bg);color:var(--rojo)"><b>🛒 Hay que comprar:</b> ${l.map(i => `${esc(i.nombre)} (quedan ${cant(st[i.id].stock)}, mínimo ${cant(num(i.minimo))})`).join(' · ')}</div>` : '';
 }
 
-// Insumo usado = conteo anterior + compras − conteo de hoy. Ventas = uso del insumo principal × rinde.
+// Días: los de antes (con conteo diario) calculan la venta por stock; los nuevos usan las ventas registradas.
 function calcular(db) {
-  const im = mapa(db.insumos), prods = db.productos;
+  db.ventas = db.ventas || []; db.venta_items = db.venta_items || []; db.stock_conteos = db.stock_conteos || [];
+  const im = mapa(db.insumos), prods = db.productos, pm = mapa(prods);
   const cxf = {}; db.conteos.forEach(c => (cxf[c.fecha] = cxf[c.fecha] || []).push(c));
   const mxf = {}; db.movs.forEach(m => (mxf[m.fecha] = mxf[m.fecha] || []).push(m));
   const dxf = {}; db.descartes.forEach(x => (dxf[x.fecha] = dxf[x.fecha] || []).push(x));
-  const snap = {}; db.cierre.forEach(c => ((snap[c.fecha] = snap[c.fecha] || {})[c.producto_id] = c));
+  const vxf = {}; db.ventas.forEach(v => (vxf[v.fecha] = vxf[v.fecha] || []).push(v));
+  const ixv = {}; db.venta_items.forEach(it => (ixv[it.venta_id] = ixv[it.venta_id] || []).push(it));
+  const snap = {}; (db.cierre || []).forEach(c => ((snap[c.fecha] = snap[c.fecha] || {})[c.producto_id] = c));
   const principales = new Set(prods.filter(p => p.activo).map(p => p.insumo_id));
-  const dias = db.dias.slice().sort((a, b) => a.fecha < b.fecha ? -1 : 1);
+  const dm = Object.fromEntries(db.dias.map(d => [d.fecha, d]));
+  const fechas = [...new Set([...db.dias.map(d => d.fecha), ...Object.keys(vxf), ...Object.keys(mxf), ...Object.keys(dxf)])].sort();
   const last = {}, res = [];
-  for (const d of dias) {
-    const usos = {}; let raro = false;
-    for (const c of (cxf[d.fecha] || [])) {
-      const i = im[c.insumo_id]; if (!i) continue;
-      const prev = last[i.id], quedo = num(c.cantidad);
-      let antes = null, compro = 0, uso = null, desc = 0, usoV = null;
-      if (!d.inicial) {
-        antes = prev ? prev.cant : 0;
-        const enRango = k => k.insumo_id === i.id && k.fecha <= d.fecha && (!prev || k.fecha > prev.fecha);
-        compro = db.compras.filter(enRango).reduce((a, k) => a + num(k.cantidad), 0);
-        desc = r3(db.descartes.filter(enRango).reduce((a, k) => a + num(k.cantidad), 0));
-        uso = r3(antes + compro - quedo); usoV = r3(uso - desc); if (usoV < 0) raro = true;
+  for (const f of fechas) {
+    const d = dm[f] || null, viejo = !!cxf[f], inicial = !!(d && d.inicial);
+    const movs = mxf[f] || [], tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto'), ef = d ? num(d.efectivo) : 0, descs = dxf[f] || [];
+    let ventas = [], usos = {}, controles = [], raro = false, venta = 0, costo = 0, perdida = 0, vEf = 0, vTr = 0;
+    if (viejo) {
+      for (const c of cxf[f]) {
+        const i = im[c.insumo_id]; if (!i) continue;
+        const prev = last[i.id], quedo = num(c.cantidad);
+        let antes = null, compro = 0, uso = null, desc = 0, usoV = null;
+        if (!inicial) {
+          antes = prev ? prev.cant : 0;
+          const enRango = k => k.insumo_id === i.id && k.fecha <= f && (!prev || k.fecha > prev.fecha);
+          compro = db.compras.filter(enRango).reduce((a, k) => a + num(k.cantidad), 0);
+          desc = r3(db.descartes.filter(enRango).reduce((a, k) => a + num(k.cantidad), 0));
+          uso = r3(antes + compro - quedo); usoV = r3(uso - desc); if (usoV < 0) raro = true;
+        }
+        last[i.id] = { cant: quedo, fecha: f };
+        usos[i.id] = { i, antes, compro, quedo, uso, desc, usoV };
       }
-      last[i.id] = { cant: quedo, fecha: d.fecha };
-      usos[i.id] = { i, antes, compro, quedo, uso, desc, usoV };
-    }
-    const ventas = [], esperado = {};
-    let venta = 0, costo = 0;
-    if (!d.inicial) {
-      for (const p of prods) {
+      const esperado = {};
+      if (!inicial) for (const p of prods) {
         const u = usos[p.insumo_id]; if (!u) continue;
-        const n = r3(u.usoV * num(p.rinde));
-        if (!n && !p.activo) continue;
-        const s = (snap[d.fecha] || {})[p.id];
-        const precio = s ? num(s.precio) : num(p.precio), cu = s ? num(s.costo_unit) : costoActual(db, p);
-        ventas.push({ p, n, precio, cu, venta: n * precio, costo: n * cu });
-        venta += n * precio; costo += n * cu;
+        const n = r3(u.usoV * num(p.rinde)); if (!n && !p.activo) continue;
+        const s = (snap[f] || {})[p.id];
+        const precio = s ? num(s.precio) : num(p.precio), cu = s && s.costo_unit != null ? num(s.costo_unit) : costoActual(db, p);
+        ventas.push({ p, n, precio, cu, venta: n * precio, costo: n * cu }); venta += n * precio; costo += n * cu;
         recetaDe(db, p.id).forEach(r => esperado[r.insumo_id] = (esperado[r.insumo_id] || 0) + n * num(r.cantidad));
       }
-    }
-    // Control: insumos de receta que se cuentan a diario
-    const controles = [];
-    for (const id in esperado) {
-      const u = usos[id]; if (!u || u.usoV == null || principales.has(Number(id))) continue;
-      const dif = r3(u.usoV - esperado[id]);
-      if (Math.abs(dif) >= 0.01) controles.push({ i: u.i, uso: u.usoV, esperado: r3(esperado[id]), dif });
+      for (const id in esperado) {
+        const u = usos[id]; if (!u || u.usoV == null || principales.has(Number(id))) continue;
+        const dif = r3(u.usoV - esperado[id]);
+        if (Math.abs(dif) >= 0.01) controles.push({ i: u.i, uso: u.usoV, esperado: r3(esperado[id]), dif });
+      }
+      perdida = inicial ? 0 : Object.values(usos).reduce((a, u) => a + u.desc * num(u.i.costo || 0), 0);
+    } else {
+      const agg = {};
+      for (const v of (vxf[f] || [])) {
+        if (v.anulada) continue;
+        v.medio === 'efectivo' ? vEf += num(v.total) : vTr += num(v.total);
+        for (const it of (ixv[v.id] || [])) {
+          const p = pm[it.producto_id]; if (!p) continue;
+          const x = agg[p.id] = agg[p.id] || { p, n: 0, venta: 0, costo: 0 };
+          x.n += num(it.cantidad); x.venta += num(it.cantidad) * num(it.precio); x.costo += num(it.cantidad) * num(it.costo_unit || 0);
+        }
+      }
+      ventas = Object.values(agg).map(x => ({ ...x, n: r3(x.n), precio: x.n ? x.venta / x.n : 0, cu: x.n ? x.costo / x.n : 0 }));
+      venta = ventas.reduce((a, x) => a + x.venta, 0); costo = ventas.reduce((a, x) => a + x.costo, 0);
+      perdida = descs.reduce((a, x) => a + num(x.cantidad) * num(im[x.insumo_id] ? im[x.insumo_id].costo || 0 : 0), 0);
     }
     ventas.sort((a, b) => a.p.orden - b.p.orden || a.p.id - b.p.id);
-    const movs = mxf[d.fecha] || [], tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto'), ef = num(d.efectivo);
-    const perdida = d.inicial ? 0 : Object.values(usos).reduce((a, u) => a + u.desc * num(u.i.costo), 0);
-    const descs = dxf[d.fecha] || [];
-    res.push({ fecha: d.fecha, cerrado: d.cerrado, inicial: d.inicial, efectivo: ef, transf: tT, gastos: tG, descs, perdida,
+    const transf = tT + vTr;
+    const estado = inicial ? 'inicial' : !d ? 'abierto' : d.cerrado ? 'cerrado' : 'reabierto';
+    res.push({ fecha: f, modo: viejo ? 'viejo' : 'nuevo', estado, cerrado: !!(d && d.cerrado), inicial, cajaCargada: !!d, efectivo: ef,
+      transf, transfExtra: tT, vEf, vTr, gastos: tG, descs, perdida, registradas: vxf[f] || [],
       aCobrar: venta, costo, ganancia: venta - costo - perdida, ventas, usos: Object.values(usos).sort((a, b) => a.i.orden - b.i.orden || a.i.id - b.i.id),
-      controles, movs, raro, dif: d.inicial ? null : r3(ef + tT + tG - venta) });
+      controles, movs, raro, dif: inicial || !d ? null : r3(ef + transf + tG - venta) });
   }
-  const sinCierre = [...new Set([...Object.keys(mxf), ...Object.keys(dxf)])].filter(f => !db.dias.some(d => d.fecha === f)).sort().map(f => ({ fecha: f, sinCierre: true, movs: mxf[f] || [], descs: dxf[f] || [], transf: suma(mxf[f] || [], 'transferencia'), gastos: suma(mxf[f] || [], 'gasto') }));
   const conVenta = res.filter(r => !r.inicial);
-  const tot = { aCobrar: 0, costo: 0, ganancia: 0, perdida: 0, efectivo: 0, transf: 0, gastos: 0, dif: 0, dias: conVenta.length };
+  const tot = { aCobrar: 0, costo: 0, ganancia: 0, perdida: 0, efectivo: 0, transf: 0, gastos: 0, dif: 0, dias: conVenta.filter(r => r.aCobrar || r.cajaCargada).length };
   const porProd = {};
   conVenta.forEach(r => {
-    tot.aCobrar += r.aCobrar; tot.costo += r.costo; tot.ganancia += r.ganancia; tot.perdida += r.perdida; tot.efectivo += r.efectivo; tot.transf += r.transf; tot.gastos += r.gastos; tot.dif += r.dif;
+    tot.aCobrar += r.aCobrar; tot.costo += r.costo; tot.ganancia += r.ganancia; tot.perdida += r.perdida; tot.efectivo += r.efectivo; tot.transf += r.transf; tot.gastos += r.gastos; tot.dif += r.dif || 0;
     r.ventas.forEach(v => { const x = porProd[v.p.id] = porProd[v.p.id] || { p: v.p, n: 0, venta: 0, costo: 0 }; x.n += v.n; x.venta += v.venta; x.costo += v.costo; });
   });
-  return { dias: res, sinCierre, tot, porProd: Object.values(porProd).filter(x => x.n).sort((a, b) => b.venta - a.venta) };
+  return { dias: res, tot, porProd: Object.values(porProd).filter(x => x.n).sort((a, b) => b.venta - a.venta) };
 }
 function difHtml(d) {
   if (d == null) return '<span class="muted">—</span>';
@@ -548,6 +710,7 @@ function difHtml(d) {
   if (Math.round(d) > 0) return `<span class="sobra">Sobra ${plata(d)}</span>`;
   return '<span class="cero">Cierra justo ✓</span>';
 }
+const chipEstado = d => ({ inicial: '<span class="chip i">Stock inicial</span>', cerrado: '<span class="chip c">Cerrado</span>', reabierto: '<span class="chip a">Reabierto</span>', abierto: '<span class="chip a">Caja abierta</span>' })[d.estado];
 
 function vistaAdmin() {
   const C = calcular(S.db);
@@ -559,90 +722,105 @@ function vistaAdmin() {
   else if (S.tab === 'insumos') body = tabInsumos();
   else body = tabMas(C);
   const nav = S.vista === 'dia' ? '' : `<div class="nav">
-    ${[['dias','📅','Días'],['compras','📦','Compras'],['carta','🍔','Carta'],['insumos','🧾','Insumos'],['mas','⋯','Más']].map(([k, i, t]) =>
+    ${[['dias','📅','Días'],['compras','📦','Compras'],['carta','🍔','Carta'],['insumos','🧾','Stock'],['mas','⋯','Más']].map(([k, i, t]) =>
       `<button class="${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';S.vista='inicio';render();window.scrollTo(0,0)"><i>${i}</i>${t}</button>`).join('')}</div>`;
   return topbar('🏊 Bar Pileta', 'Administración') + `<main>${body}</main>` + nav;
 }
 
 function tabDias(C) {
-  const t = C.tot, ult = ls.get(kUltimo());
+  const t = C.tot;
   const noVistos = S.db.descartes.filter(x => !x.visto);
   const fNV = [...new Set(noVistos.map(x => x.fecha))].sort().reverse();
   const avisoDesc = noVistos.length ? `<div class="alerta">🗑️ <b>La empleada cargó ${noVistos.length} descarte${noVistos.length === 1 ? '' : 's'} nuevo${noVistos.length === 1 ? '' : 's'}:</b> ${fNV.map(f => `<a href="#" onclick="verDia('${f}');return false">${fechaCorta(f)}</a>`).join(' · ')}</div>` : '';
-  const aviso = avisoComprar() + avisoDesc + (ult ? `<div class="alerta">💾 Tenés un conteo sin guardar del <b>${fechaCorta(ult)}</b>. <a href="#" onclick="abrirCierre('${ult}');return false">Seguir cargándolo</a></div>` : '');
-  if (!S.db.dias.length && !C.sinCierre.length) {
-    return aviso + `<div class="card"><h2>Empezar la temporada</h2><p class="muted">Primero cargá el <b>stock inicial</b>: lo que hay de cada insumo antes de empezar a vender. Podés elegir la fecha.</p>
-      <button class="btn" onclick="abrirCierre()">Cargar stock inicial</button></div>`;
+  const anuladasNV = S.db.ventas.filter(v => v.anulada && v.anulada_por === 'empleada' && v.fecha >= hoyMenos(7));
+  const avisoAn = anuladasNV.length ? `<div class="alerta">↩️ La empleada anuló <b>${anuladasNV.length}</b> venta${anuladasNV.length === 1 ? '' : 's'} en los últimos 7 días. Las ves en el detalle de cada día.</div>` : '';
+  const aviso = avisoComprar() + avisoDesc + avisoAn;
+  if (!C.dias.length && !S.db.stock_conteos.length) {
+    return aviso + `<div class="card"><h2>Empezar la temporada</h2><p class="muted">Cargá un <b>conteo de stock</b> con lo que hay de cada insumo. Desde ahí la app descuenta cada venta.</p>
+      <button class="btn" onclick="abrirCierre(null, {volverTab:'dias'})">📦 Cargar conteo de stock</button></div>`;
   }
-  const lista = [...C.dias, ...C.sinCierre].sort((a, b) => a.fecha < b.fecha ? 1 : -1);
-  return aviso + `<div class="card"><h2>Temporada <span class="muted" style="font-weight:600">${t.dias} día${t.dias === 1 ? '' : 's'} con venta</span></h2>
+  if (!C.dias.length) return aviso + `<div class="card"><h2>Todavía no hay ventas</h2><p class="muted">Cuando la empleada cargue ventas, aparecen acá por día.</p></div>`;
+  const lista = C.dias.slice().sort((a, b) => a.fecha < b.fecha ? 1 : -1);
+  return aviso + `<div class="card"><h2>Temporada <span class="muted" style="font-weight:600">${t.dias} día${t.dias === 1 ? '' : 's'}</span></h2>
     <div class="kpis">
       <div class="kpi"><span>Vendido</span><b>${plata(t.aCobrar)}</b></div>
       <div class="kpi bien"><span>Ganancia</span><b>${plata(t.ganancia)}</b></div>
-      <div class="kpi"><span>Efectivo</span><b>${plata(t.efectivo)}</b></div>
+      <div class="kpi"><span>Efectivo entregado</span><b>${plata(t.efectivo)}</b></div>
       <div class="kpi"><span>Transferencias</span><b>${plata(t.transf)}</b></div>
       <div class="kpi"><span>Gastos de caja</span><b>${plata(t.gastos)}</b></div>
       ${t.perdida ? `<div class="kpi"><span>Pérdida por descartes</span><b>${plata(t.perdida)}</b></div>` : ''}
-      <div class="kpi ${Math.round(t.dif) < 0 ? 'mal' : 'bien'} ${t.perdida ? '' : 'full'}"><span>Diferencia</span><b>${Math.round(t.dif) < 0 ? '−' + plata(-t.dif) : plata(t.dif)}</b></div>
+      <div class="kpi ${Math.round(t.dif) < 0 ? 'mal' : 'bien'} ${t.perdida ? '' : 'full'}"><span>Diferencia (cajas cerradas)</span><b>${Math.round(t.dif) < 0 ? '−' + plata(-t.dif) : plata(t.dif)}</b></div>
     </div></div>
-    <button class="btn sec" style="margin-bottom:12px" onclick="abrirCierre()">+ Cargar un conteo</button>
     ${lista.map(d => {
-      if (d.sinCierre) return `<button class="dia" onclick="verDia('${d.fecha}')"><div class="l1"><b>${fechaCorta(d.fecha)}</b><span class="chip a">Sin cerrar</span></div>
-        <div class="l2"><span>Transf. ${plata(d.transf)}${d.gastos ? ' · Gastos ' + plata(d.gastos) : ''}</span><span>Falta el conteo</span></div></button>`;
-      const chip = d.inicial ? '<span class="chip i">Stock inicial</span>' : d.cerrado ? '<span class="chip c">Cerrado</span>' : '<span class="chip a">Reabierto</span>';
-      const mal = !d.inicial && Math.round(d.dif) < 0;
-      return `<button class="dia ${mal ? 'mal' : ''}" onclick="verDia('${d.fecha}')"><div class="l1"><b>${fechaCorta(d.fecha)}</b>${chip}</div>
+      const mal = d.dif != null && Math.round(d.dif) < 0;
+      return `<button class="dia ${mal ? 'mal' : ''}" onclick="verDia('${d.fecha}')"><div class="l1"><b>${fechaCorta(d.fecha)}</b>${chipEstado(d)}</div>
         ${d.inicial ? '<div class="l2"><span>Conteo de arranque</span></div>' :
-        `<div class="l2"><span>Vendido ${plata(d.aCobrar)}</span><span>Entregó ${plata(d.efectivo + d.transf)}</span></div>
-         <div class="l2" style="margin-top:4px"><span>${d.gastos ? '💸 ' + plata(d.gastos) + ' ' : ''}${d.descs.length ? '🗑️' + (d.descs.some(x => !x.visto) ? '<b style="color:var(--rojo)">•</b>' : '') + ' ' : ''}${d.controles.length || d.raro ? '⚠️' : ''}</span>${difHtml(d.dif)}</div>`}</button>`;
+        `<div class="l2"><span>Vendido ${plata(d.aCobrar)}</span><span>${d.cajaCargada ? 'Entregó ' + plata(d.efectivo + d.transf) : 'Falta cerrar caja'}</span></div>
+         <div class="l2" style="margin-top:4px"><span>${d.gastos ? '💸 ' + plata(d.gastos) + ' ' : ''}${d.descs.length ? '🗑️' + (d.descs.some(x => !x.visto) ? '<b style="color:var(--rojo)">•</b>' : '') + ' ' : ''}${d.registradas.some(v => v.anulada) ? '↩️ ' : ''}${d.controles.length || d.raro ? '⚠️' : ''}</span>${difHtml(d.dif)}</div>`}</button>`;
     }).join('')}`;
 }
+function hoyMenos(n) { const d = new Date(hoy() + 'T12:00:00'); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); }
 function verDia(f) { S.dia = f; S.vista = 'dia'; render(); window.scrollTo(0, 0); }
 
+function tablaVentasProd(d, conGanancia) {
+  return `<table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th>${conGanancia ? '<th>Ganancia</th>' : ''}</tr></thead><tbody>
+    ${d.ventas.filter(v => v.n).map(v => `<tr class="${v.n < 0 ? 'warn' : ''}"><td>${esc(v.p.nombre)}</td><td><b>${cant(v.n)}</b></td><td>${plata(v.venta)}</td>${conGanancia ? `<td>${plata(v.venta - v.costo)}</td>` : ''}</tr>`).join('') || `<tr><td colspan="${conGanancia ? 4 : 3}" class="muted">Sin ventas</td></tr>`}
+    </tbody><tfoot><tr><td>Total</td><td></td><td>${plata(d.aCobrar)}</td>${conGanancia ? `<td>${plata(d.aCobrar - d.costo)}</td>` : ''}</tr></tfoot></table>`;
+}
 function vistaDiaAdmin(C) {
-  const f = S.dia, d = C.dias.find(x => x.fecha === f), sc = C.sinCierre.find(x => x.fecha === f);
-  const movs = d ? d.movs : sc ? sc.movs : [], tT = suma(movs, 'transferencia'), tG = suma(movs, 'gasto');
-  const dDescs = S.db.descartes.filter(x => x.fecha === f);
-  let h = `<a class="back" href="#" onclick="S.vista='inicio';render();return false">← Días</a>
-    <div class="card"><h2>${fechaLarga(f)}</h2>`;
-  if (!d) h += `<div class="alerta" style="margin:0">Este día todavía no tiene conteo ni cierre.</div>`;
-  else if (d.inicial) h += `<div class="muted">Stock inicial: desde acá se empieza a calcular la venta.</div>`;
+  const f = S.dia, d = C.dias.find(x => x.fecha === f);
+  const back = `<a class="back" href="#" onclick="S.vista='inicio';render();return false">← Días</a>`;
+  if (!d) return back + `<div class="card"><h2>${fechaLarga(f)}</h2><div class="muted">Sin datos.</div></div>`;
+  const movs = d.movs, tG = d.gastos, dDescs = S.db.descartes.filter(x => x.fecha === f);
+  let h = back + `<div class="card"><h2>${fechaLarga(f)} ${chipEstado(d)}</h2>`;
+  if (d.inicial) h += `<div class="muted">Stock inicial: desde acá se empieza a calcular.</div>`;
+  else if (d.modo === 'nuevo') h += `<div class="kpis">
+      <div class="kpi"><span>💵 Ventas en efectivo</span><b>${plata(d.vEf)}</b></div>
+      <div class="kpi"><span>📲 Ventas por transferencia</span><b>${plata(d.vTr)}</b></div>
+      ${tG ? `<div class="kpi"><span>Gastos de caja</span><b>${plata(tG)}</b></div>` : ''}
+      ${d.transfExtra ? `<div class="kpi"><span>Transferencias extra</span><b>${plata(d.transfExtra)}</b></div>` : ''}
+      <div class="kpi full"><span>Tendría que entregar en efectivo${tG ? ' (ventas − gastos)' : ''}</span><b>${plata(d.vEf - tG - d.transfExtra)}</b></div>
+      <div class="kpi"><span>Efectivo entregado</span><b>${d.cajaCargada ? plata(d.efectivo) : '—'}</b></div>
+      <div class="kpi ${d.dif == null ? '' : Math.round(d.dif) < 0 ? 'mal' : 'bien'}"><span>Diferencia</span><b>${d.cajaCargada ? difHtml(d.dif) : '<span class="muted">Caja abierta</span>'}</b></div>
+      <div class="kpi"><span>Vendido</span><b>${plata(d.aCobrar)}</b></div>
+      <div class="kpi"><span>Costo</span><b>${plata(d.costo)}</b></div>
+      ${d.perdida ? `<div class="kpi full"><span>Pérdida por descartes</span><b>${plata(d.perdida)}</b></div>` : ''}
+      <div class="kpi full bien"><span>Ganancia del día${d.perdida ? ' (ya descontada la pérdida)' : ''}</span><b>${plata(d.ganancia)}</b></div></div>`;
   else h += `<div class="kpis">
       <div class="kpi full"><span>Tendría que entregar (vendido${tG ? ' − gastos' : ''})</span><b>${plata(d.aCobrar - tG)}</b></div>
       <div class="kpi"><span>Efectivo</span><b>${plata(d.efectivo)}</b></div>
-      <div class="kpi"><span>Transferencias</span><b>${plata(tT)}</b></div>
-      ${tG ? `<div class="kpi"><span>Gastos de caja</span><b>${plata(tG)}</b></div><div class="kpi"><span>Total entregado</span><b>${plata(d.efectivo + tT)}</b></div>` : ''}
+      <div class="kpi"><span>Transferencias</span><b>${plata(d.transf)}</b></div>
+      ${tG ? `<div class="kpi"><span>Gastos de caja</span><b>${plata(tG)}</b></div><div class="kpi"><span>Total entregado</span><b>${plata(d.efectivo + d.transf)}</b></div>` : ''}
       <div class="kpi full ${Math.round(d.dif) < 0 ? 'mal' : 'bien'}"><span>Diferencia</span><b>${difHtml(d.dif)}</b></div>
       <div class="kpi"><span>Vendido</span><b>${plata(d.aCobrar)}</b></div>
       <div class="kpi"><span>Costo</span><b>${plata(d.costo)}</b></div>
       ${d.perdida ? `<div class="kpi full"><span>Pérdida por descartes</span><b>${plata(d.perdida)}</b></div>` : ''}
       <div class="kpi full bien"><span>Ganancia del día${d.perdida ? ' (ya descontada la pérdida)' : ''}</span><b>${plata(d.ganancia)}</b></div></div>`;
   h += `</div>`;
-  if (d && d.controles.length) h += `<details class="ctrl"><summary>⚠️ ${d.controles.length} aviso${d.controles.length === 1 ? '' : 's'} de control (ver)</summary>${d.controles.map(c => `<div>• <b>${esc(c.i.nombre)}</b>: se usaron ${cant(c.uso)}, según lo vendido tendrían que ser ${cant(c.esperado)} → ${c.dif > 0 ? cant(c.dif) + ' de más' : cant(-c.dif) + ' de menos'}</div>`).join('')}<div class="muted" style="margin-top:6px">Es solo informativo: no cambia la plata ni el stock.</div></details>`;
-  if (d && d.raro) h += `<div class="alerta">⚠️ Hay insumos con uso negativo (quedó más de lo que había). Seguramente falta cargar una compra o hay un error en el conteo.</div>`;
-  if (d && !d.inicial) {
-    h += `<div class="card"><h2>Ventas</h2><table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th><th>Ganancia</th></tr></thead><tbody>
-      ${d.ventas.filter(v => v.n).map(v => `<tr class="${v.n < 0 ? 'warn' : ''}"><td>${esc(v.p.nombre)}</td><td><b>${cant(v.n)}</b></td><td>${plata(v.venta)}</td><td>${plata(v.venta - v.costo)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin ventas</td></tr>'}
-      </tbody><tfoot><tr><td>Total</td><td></td><td>${plata(d.aCobrar)}</td><td>${plata(d.ganancia)}</td></tr></tfoot></table></div>`;
-  }
-  if (d) {
+  if (d.controles.length) h += `<details class="ctrl"><summary>⚠️ ${d.controles.length} aviso${d.controles.length === 1 ? '' : 's'} de control (ver)</summary>${d.controles.map(c => `<div>• <b>${esc(c.i.nombre)}</b>: se usaron ${cant(c.uso)}, según lo vendido tendrían que ser ${cant(c.esperado)} → ${c.dif > 0 ? cant(c.dif) + ' de más' : cant(-c.dif) + ' de menos'}</div>`).join('')}<div class="muted" style="margin-top:6px">Es solo informativo: no cambia la plata ni el stock.</div></details>`;
+  if (d.raro) h += `<div class="alerta">⚠️ Hay insumos con uso negativo (quedó más de lo que había). Seguramente falta cargar una compra o hay un error en el conteo.</div>`;
+  if (!d.inicial) h += `<div class="card"><h2>Ventas por producto</h2>${tablaVentasProd(d, true)}</div>`;
+  if (d.modo === 'nuevo') h += `<div class="card"><h2>Ventas registradas <span class="muted" style="font-weight:600">${d.registradas.filter(v => !v.anulada).length}</span></h2>${listaVentas(d.registradas, true)}</div>`;
+  if (d.modo === 'viejo') {
     const hayD = d.usos.some(u => u.desc);
     h += `<div class="card"><h2>${d.inicial ? 'Stock inicial' : 'Insumos'}</h2><table class="t"><thead><tr><th>Insumo</th>${d.inicial ? '<th>Había</th>' : '<th>Antes</th><th>Compró</th><th>Quedó</th>' + (hayD ? '<th>Desc.</th>' : '') + '<th>Vendió</th>'}</tr></thead><tbody>
       ${d.usos.map(u => d.inicial ? `<tr><td>${esc(u.i.nombre)}</td><td>${cant(u.quedo)}</td></tr>` :
         `<tr class="${u.usoV < 0 ? 'warn' : ''}"><td>${esc(u.i.nombre)}</td><td>${cant(u.antes)}</td><td>${u.compro ? cant(u.compro) : ''}</td><td>${cant(u.quedo)}</td>${hayD ? `<td>${u.desc ? cant(u.desc) : ''}</td>` : ''}<td><b>${cant(u.usoV)}</b></td></tr>`).join('')}
       </tbody></table></div>`;
   }
-  h += `<div class="card"><h2>Transferencias <span class="tot">${plata(tT)}</span></h2>${listaMovs(movs, 'transferencia', true)}
+  const tTx = suma(movs, 'transferencia');
+  h += `<div class="card"><h2>${d.modo === 'viejo' ? 'Transferencias' : 'Transferencias extra'} <span class="tot">${plata(tTx)}</span></h2>${listaMovs(movs, 'transferencia', true)}
       <button class="btn sec" style="margin-top:10px" onclick="formMov('transferencia', null, '${f}')">+ Agregar transferencia</button></div>
     <div class="card"><h2>Gastos de caja <span class="tot">${plata(tG)}</span></h2>${tG ? `<div class="gasto">${listaMovs(movs, 'gasto', true)}</div>` : listaMovs(movs, 'gasto', true)}
       <button class="btn sec" style="margin-top:10px" onclick="formMov('gasto', null, '${f}')">+ Agregar gasto</button></div>
-    <div class="card"><h2>Descartes ${d && d.perdida ? `<span class="tot">${plata(d.perdida)}</span>` : ''}</h2>${listaDesc(dDescs, true)}
+    <div class="card"><h2>Descartes ${d.perdida ? `<span class="tot">${plata(d.perdida)}</span>` : ''}</h2>${listaDesc(dDescs, true)}
       ${dDescs.some(x => !x.visto) ? `<button class="btn ok" style="margin-top:10px" onclick="marcarVisto('${f}')">✓ Marcar como visto</button>` : ''}
       <button class="btn sec" style="margin-top:10px" onclick="formDesc(null, '${f}')">+ Agregar descarte</button></div>
     <div class="card" style="display:grid;gap:10px">
-      <button class="btn" onclick="abrirCierre('${f}', {volverDia:true})">${d ? 'Corregir conteo / efectivo' : 'Cargar conteo de este día'}</button>
-      ${d && d.cerrado && !d.inicial ? `<button class="btn sec" onclick="reabrir('${f}')">Reabrir día (la empleada puede corregir)</button>` : ''}
-      ${d ? `<button class="btn rojo" onclick="borrarCierre('${f}')">Borrar el conteo de este día</button>` : ''}
+      ${d.modo === 'viejo' ? `<button class="btn" onclick="abrirCierre('${f}', {volverDia:true, modo:'viejo'})">Corregir conteo / efectivo</button>`
+        : `<button class="btn" onclick="abrirCaja('${f}')">${d.cajaCargada ? 'Corregir efectivo entregado' : 'Cargar efectivo (cerrar caja)'}</button>`}
+      ${d.cerrado && !d.inicial ? `<button class="btn sec" onclick="reabrir('${f}')">Reabrir caja (la empleada puede seguir cargando)</button>` : ''}
+      ${d.cajaCargada ? `<button class="btn rojo" onclick="borrarCierre('${f}')">${d.modo === 'viejo' ? 'Borrar el conteo de este día' : 'Borrar el cierre de caja'}</button>` : ''}
     </div>`;
   return h;
 }
@@ -650,12 +828,49 @@ async function marcarVisto(f) {
   try { await rpc('pileta_adm_descartes_visto', { p_pin: S.pin, p_fecha: f }); toast('Visto ✓'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 async function reabrir(f) {
-  if (!await confirmar('¿Reabrir el día?', 'La empleada va a poder corregir transferencias, gastos y volver a cerrar.', 'Sí, reabrir')) return;
-  try { await rpc('pileta_adm_reabrir', { p_pin: S.pin, p_fecha: f }); toast('Día reabierto'); cargarAdmin(); } catch (e) { toast(e.message, true); }
+  if (!await confirmar('¿Reabrir la caja?', 'La empleada va a poder cargar ventas, gastos y volver a cerrar.', 'Sí, reabrir')) return;
+  try { await rpc('pileta_adm_reabrir', { p_pin: S.pin, p_fecha: f }); toast('Caja reabierta'); cargarAdmin(); } catch (e) { toast(e.message, true); }
 }
 async function borrarCierre(f) {
-  if (!await confirmar('¿Borrar el conteo?', 'Se borra el conteo y el efectivo de ' + fechaLarga(f) + '. Las transferencias y gastos quedan. No se puede deshacer.', 'Sí, borrar', true)) return;
-  try { await rpc('pileta_adm_borrar_cierre', { p_pin: S.pin, p_fecha: f }); toast('Conteo borrado'); S.vista = 'inicio'; cargarAdmin(); } catch (e) { toast(e.message, true); }
+  if (!await confirmar('¿Borrar el cierre?', 'Se borra el efectivo cargado' + (S.db.conteos.some(c => c.fecha === f) ? ' y el conteo' : '') + ' de ' + fechaLarga(f) + '. Las ventas, transferencias y gastos quedan. No se puede deshacer.', 'Sí, borrar', true)) return;
+  try { await rpc('pileta_adm_borrar_cierre', { p_pin: S.pin, p_fecha: f }); toast('Cierre borrado'); cargarAdmin(); } catch (e) { toast(e.message, true); }
+}
+
+// =====================================================================
+//  PRESIDENTE (solo lectura)
+// =====================================================================
+async function cargarPres() {
+  try { S.db = await rpc('pileta_pres_datos', { p_pin: S.pin }); render(); }
+  catch (e) { toast(e.message, true); if (/PIN|permiso/.test(e.message)) salir(); }
+}
+function vistaPres() {
+  const C = calcular(S.db), t = C.tot;
+  let body = '';
+  if (S.vista === 'dia') {
+    const d = C.dias.find(x => x.fecha === S.dia);
+    body = `<a class="back" href="#" onclick="S.vista='inicio';render();return false">← Días</a>
+      <div class="card"><h2>${fechaLarga(S.dia)}</h2>
+      <div class="kpis"><div class="kpi full"><span>Vendido</span><b>${plata(d.aCobrar)}</b></div>
+      <div class="kpi"><span>Efectivo rendido</span><b>${d.cajaCargada ? plata(d.efectivo) : '—'}</b></div><div class="kpi"><span>Transferencias</span><b>${plata(d.transf)}</b></div></div></div>
+      <div class="card"><h2>Ventas por producto</h2>${tablaVentasProd(d, false)}</div>`;
+  } else if (S.tab === 'stock') {
+    const st = stockActual(S.db);
+    body = `<div class="card"><h2>Stock actual</h2><div class="muted" style="margin-bottom:6px">Último conteo + compras − ventas − descartes.</div>
+      ${agrupar(S.db.insumos.filter(i => i.activo && i.diario)).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => `<div class="item"><div class="q"><div><b>${esc(i.nombre)}</b></div></div><div class="m" style="${st[i.id].bajo ? 'color:var(--rojo)' : ''}">${cant(st[i.id].stock)} ${esc(i.unidad)}</div></div>`).join('')).join('')}</div>`;
+  } else if (S.tab === 'prod') {
+    body = `<div class="card"><h2>Por producto (temporada)</h2>${C.porProd.length ? `<table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th></tr></thead><tbody>
+      ${C.porProd.map(x => `<tr><td>${esc(x.p.nombre)}</td><td>${cant(x.n)}</td><td>${plata(x.venta)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td>${plata(t.aCobrar)}</td></tr></tfoot></table>` : '<div class="vacio">Todavía no hay ventas</div>'}</div>`;
+  } else {
+    const lista = C.dias.filter(d => !d.inicial).sort((a, b) => a.fecha < b.fecha ? 1 : -1);
+    body = `<div class="card"><h2>Temporada</h2><div class="kpis"><div class="kpi full"><span>Vendido</span><b>${plata(t.aCobrar)}</b></div>
+      <div class="kpi"><span>Efectivo rendido</span><b>${plata(t.efectivo)}</b></div><div class="kpi"><span>Transferencias</span><b>${plata(t.transf)}</b></div></div></div>
+      ${lista.map(d => `<button class="dia" onclick="verDia('${d.fecha}')"><div class="l1"><b>${fechaCorta(d.fecha)}</b>${d.cajaCargada ? '<span class="chip c">Rendido</span>' : '<span class="chip a">Caja abierta</span>'}</div>
+        <div class="l2"><span>Vendido ${plata(d.aCobrar)}</span><span>Rendido ${d.cajaCargada ? plata(d.efectivo + d.transf) : '—'}</span></div></button>`).join('') || '<div class="vacio">Todavía no hay ventas</div>'}`;
+  }
+  const nav = S.vista === 'dia' ? '' : `<div class="nav">${[['dias','📅','Ventas'],['prod','🍔','Productos'],['stock','📦','Stock']].map(([k, i, tt]) =>
+    `<button class="${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';S.vista='inicio';render();window.scrollTo(0,0)"><i>${i}</i>${tt}</button>`).join('')}</div>`;
+  return topbar('🏊 Bar Pileta', 'Presidencia · solo consulta') + `<main>${body}<button class="btn sec" style="margin-top:6px" onclick="cargarPres()">↻ Actualizar</button></main>` + nav;
 }
 
 // ---------------- Compras (por proveedor) ----------------
@@ -762,7 +977,7 @@ function formProd(id) {
     <label class="f">Categoría</label><input class="in" id="pCat" list="lcats" value="${esc(p.categoria)}" placeholder="Ej: Comida">
     <datalist id="lcats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
     <label class="f">Precio de venta $</label><input class="in" id="pPre" inputmode="decimal" value="${p.precio === '' ? '' : num(p.precio)}" oninput="previewCosto()">
-    <label class="f">Insumo principal (se cuenta para saber cuántos se vendieron)</label>
+    <label class="f">Insumo principal (se descuenta del stock con cada venta)</label>
     <select class="in" id="pIns" onchange="previewCosto()">${opcionesInsumo(p.insumo_id, true)}</select>
     <label class="f">¿Cuántas ventas salen de 1 unidad del insumo principal?</label>
     <input class="in" id="pRin" inputmode="decimal" value="${coma(p.rinde)}" oninput="previewCosto()">
@@ -770,7 +985,7 @@ function formProd(id) {
     <label class="f">Otros insumos que lleva cada venta</label>
     <div id="recLines"></div>
     <button class="btn sec" style="margin-top:8px;min-height:44px;padding:10px" onclick="agregarLinea()">+ Agregar insumo a la receta</button>
-    <div class="muted" style="margin-top:6px">Si se cuentan a diario, la app te avisa cuando el uso no coincide con lo vendido (ej. más salchichas que panes).</div>
+    <div class="muted" style="margin-top:6px">Los insumos con <b>control de stock</b> se descuentan con cada venta. Los que no (mayonesa, papas pay…) solo suman al costo.</div>
     <label class="f">Costo extra fijo por venta $ (aderezos, hielo, vaso…)</label>
     <input class="in" id="pExt" inputmode="decimal" value="${num(p.extra) || ''}" placeholder="0" oninput="previewCosto()">
     <div id="pPrev" class="kpis" style="margin-top:12px"></div>
@@ -826,18 +1041,29 @@ async function guardarProd() {
 function tabInsumos() {
   const usados = new Set(S.db.productos.filter(p => p.activo).map(p => p.insumo_id)), enReceta = new Set(S.db.receta.map(r => r.insumo_id));
   const st = stockActual(S.db), totVal = S.db.insumos.filter(i => i.activo && i.diario).reduce((a, i) => a + st[i.id].valor, 0);
-  return avisoComprar() + `<div class="card"><h2>Mercadería en stock <span class="tot">${plata(totVal)}</span></h2>
-    <div class="muted">Stock = último conteo + compras posteriores. Valor = stock × costo de la última compra.</div></div>
+  const rc = resultadosConteos(S.db), ult = ls.get(kUltimo());
+  return avisoComprar() + (ult ? `<div class="alerta">💾 Tenés un conteo sin guardar del <b>${fechaCorta(ult)}</b>. <a href="#" onclick="abrirCierre('${ult}', {volverTab:'insumos'});return false">Seguir cargándolo</a></div>` : '') + `<div class="card"><h2>Mercadería en stock <span class="tot">${plata(totVal)}</span></h2>
+    <div class="muted">Stock = último conteo + compras − ventas − descartes. Valor = stock × costo de la última compra.</div>
+    <button class="btn" style="margin-top:12px" onclick="abrirCierre(null, {volverTab:'insumos'})">📦 Nuevo conteo de stock</button></div>
+    <div class="card"><h2>Conteos de stock</h2>${rc.length ? rc.map(c => {
+      const difs = c.filas.filter(x => Math.abs(x.dif) >= 0.01);
+      return `<details class="cont"><summary><b>${fechaCorta(c.fecha)}</b> · ${c.primero ? 'conteo de arranque' : !difs.length ? '<span class="cero">todo coincide ✓</span>' : Math.round(c.valor) < 0 ? `<span style="color:var(--rojo);font-weight:700">faltante ${plata(-c.valor)}</span>` : Math.round(c.valor) > 0 ? `<span style="color:var(--verde);font-weight:700">sobrante ${plata(c.valor)}</span>` : `<span style="color:var(--amarillo);font-weight:700">${difs.length} diferencia${difs.length === 1 ? '' : 's'} (sin costo cargado)</span>`}</summary>
+        ${c.primero ? '' : difs.length ? `<table class="t"><thead><tr><th>Insumo</th><th>Debía</th><th>Había</th><th>Dif.</th><th>$</th></tr></thead><tbody>
+          ${difs.map(x => `<tr><td>${esc(x.i.nombre)}</td><td>${cant(x.esperado)}</td><td>${cant(x.contado)}</td><td><b style="color:${x.dif < 0 ? 'var(--rojo)' : 'var(--verde)'}">${x.dif > 0 ? '+' : ''}${cant(x.dif)}</b></td><td>${plata(x.valor)}</td></tr>`).join('')}</tbody></table>
+          <div class="muted" style="margin-top:6px">Faltante = se usó más de lo que dicen las ventas (ventas sin anotar, regalos, roturas sin descartar o errores de conteo).</div>` : ''}
+        <div class="row" style="margin-top:8px;gap:8px"><button class="btn sec" style="min-height:40px;padding:8px" onclick="abrirCierre('${c.fecha}', {volverTab:'insumos'})">Corregir</button>
+        <button class="btn rojo" style="min-height:40px;padding:8px" onclick="borrarConteo('${c.fecha}')">Borrar</button></div></details>`;
+    }).join('') : '<div class="vacio">Todavía no hay conteos semanales</div>'}</div>
     <div class="card"><h2>Insumos</h2>
     ${agrupar(S.db.insumos).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => {
       const s = st[i.id];
       const linea = i.diario
-        ? `<b style="color:${s.bajo ? 'var(--rojo)' : 'var(--texto)'}">Stock: ${cant(s.stock)} ${esc(i.unidad)}</b>${s.bajo ? ' ⚠️' : ''} · ${s.contado ? 'contado ' + fechaCorta(s.contado) + (s.comp ? ' + compras' : '') : 'sin contar todavía'}${num(i.minimo) ? ' · mín. ' + cant(num(i.minimo)) : ''}`
-        : `No se cuenta · comprado en total: ${cant(s.comprado)} ${esc(i.unidad)}`;
+        ? `<b style="color:${s.bajo ? 'var(--rojo)' : 'var(--texto)'}">Stock: ${cant(s.stock)} ${esc(i.unidad)}</b>${s.bajo ? ' ⚠️' : ''} · ${s.contado ? 'último conteo ' + fechaCorta(s.contado) : 'sin contar todavía'}${num(i.minimo) ? ' · mín. ' + cant(num(i.minimo)) : ''}`
+        : `Sin control de stock (solo costo) · comprado en total: ${cant(s.comprado)} ${esc(i.unidad)}`;
       return `<div class="item" onclick="formIns(${i.id})" style="cursor:pointer;${i.activo ? '' : 'opacity:.5'}">
       <div class="q"><div><b>${esc(i.nombre)}</b>${i.activo ? '' : ' (oculto)'}</div>
       <div class="muted" style="white-space:normal">${linea}</div>
-      <div class="muted" style="white-space:normal">Costo ${plata(num(i.costo))} c/u${i.diario && s.valor ? ' · valor ' + plata(s.valor) : ''}${usados.has(i.id) ? '' : enReceta.has(i.id) ? ' · control de receta' : (i.diario ? ' · <span style="color:var(--amarillo)">no lo usa ningún producto</span>' : '')}</div></div>
+      <div class="muted" style="white-space:normal">Costo ${plata(num(i.costo))} c/u${i.diario && s.valor ? ' · valor ' + plata(s.valor) : ''}${usados.has(i.id) || enReceta.has(i.id) ? '' : ' · <span style="color:var(--amarillo)">no lo usa ningún producto</span>'}</div></div>
       <span class="edit">✎</span></div>`;
     }).join('')).join('')}
     <button class="btn sec" style="margin-top:12px" onclick="formIns()">+ Agregar insumo</button></div>`;
@@ -854,17 +1080,21 @@ function formIns(id) {
     <label class="f">Costo por unidad $</label><input class="in" id="iCos" inputmode="decimal" value="${i.costo === '' ? '' : num(i.costo)}">
     <div class="muted" style="margin-top:6px">Se actualiza solo cuando cargás una compra con $.</div>
     <label class="f">Stock mínimo (aviso de "hay que comprar")</label><input class="in" id="iMin" inputmode="decimal" value="${num(i.minimo) ? coma(i.minimo) : ''}" placeholder="0 = sin aviso">
-    <label class="chk"><input type="checkbox" id="iDia" ${i.diario ? 'checked' : ''}><span><b>Se cuenta todos los días</b><br>Aparece en el cierre de la empleada.</span></label>
+    <label class="chk"><input type="checkbox" id="iDia" ${i.diario ? 'checked' : ''}><span><b>Controlar stock</b><br>Se descuenta con cada venta y se cuenta en el conteo semanal. Destildalo para cosas como mayonesa o papas pay: solo suman al costo.</span></label>
     <label class="chk"><input type="checkbox" id="iAct" ${i.activo ? 'checked' : ''}><span><b>Activo</b><br>Si lo destildás, deja de aparecer (no se borra).</span></label>
     <div class="acc"><button class="btn" onclick="guardarIns()">Guardar</button>
       ${id != null ? `<button class="btn rojo" onclick="borrarIns()">Eliminar insumo</button>` : ''}
       <button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
 }
+async function borrarConteo(f) {
+  if (!await confirmar('¿Borrar el conteo?', 'Se borra el conteo de stock del ' + fechaLarga(f) + '. No se puede deshacer.', 'Sí, borrar', true)) return;
+  try { await rpc('pileta_adm_borrar_conteo_stock', { p_pin: S.pin, p_fecha: f }); toast('Conteo borrado'); cargarAdmin(); } catch (e) { toast(e.message, true); }
+}
 async function borrarIns() {
   const id = window.__insId, i = S.db.insumos.find(x => x.id === id);
   const prod = S.db.productos.find(p => p.insumo_id === id);
   if (prod) return toast('Lo usa como insumo principal "' + prod.nombre + '". Primero cambiá o eliminá ese producto.', true);
-  const nc = S.db.conteos.filter(c => c.insumo_id === id && num(c.cantidad)).length, ncp = S.db.compras.filter(c => c.insumo_id === id).length;
+  const nc = S.db.conteos.filter(c => c.insumo_id === id && num(c.cantidad)).length + S.db.stock_conteos.filter(c => c.insumo_id === id && num(c.cantidad)).length, ncp = S.db.compras.filter(c => c.insumo_id === id).length;
   const nr = S.db.receta.filter(r => r.insumo_id === id).length;
   const det = (nc || ncp || nr) ? `Tiene ${nc} conteo${nc === 1 ? '' : 's'} con cantidad, ${ncp} renglón${ncp === 1 ? '' : 'es'} de compra${nr ? ' y está en ' + nr + ' receta' + (nr === 1 ? '' : 's') : ''}. <b>Se borra todo eso.</b>` : 'No tiene conteos con cantidad ni compras.';
   if (!await confirmar('¿Eliminar "' + esc(i.nombre) + '"?', det + ' No se puede deshacer.', 'Sí, eliminar', true)) return formIns(id);
@@ -887,27 +1117,28 @@ function tabMas(C) {
     ${C.porProd.length ? `<table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th><th>Ganancia</th></tr></thead><tbody>
       ${C.porProd.map(x => `<tr><td>${esc(x.p.nombre)}</td><td>${cant(x.n)}</td><td>${plata(x.venta)}</td><td>${plata(x.venta - x.costo)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td><td></td><td>${plata(C.tot.aCobrar)}</td><td>${plata(C.tot.ganancia)}</td></tr></tfoot></table>` : '<div class="vacio">Todavía no hay ventas</div>'}</div>
-    <div class="card"><h2>Descargar</h2><p class="muted" style="margin-top:0">Excel con todo: resumen por día, ventas, uso de insumos, controles, transferencias, gastos, compras, proveedores, carta e insumos.</p>
+    <div class="card"><h2>Descargar</h2><p class="muted" style="margin-top:0">Excel con todo: resumen por día, ventas, ventas registradas, conteos de stock, descartes, gastos, compras, proveedores, carta e insumos.</p>
     <button class="btn" onclick="descargarExcel()">⬇️ Descargar Excel</button></div>
     <div class="card"><h2>Cambiar PIN</h2>
       <label class="f" style="margin-top:0">¿De quién?</label>
-      <select class="in" id="pinRol"><option value="empleada">Empleada</option><option value="admin">Mío (administradora)</option></select>
+      <select class="in" id="pinRol"><option value="empleada">Empleada</option><option value="presidente">Presidente (solo consulta)</option><option value="admin">Mío (administradora)</option></select>
       <label class="f">PIN nuevo (4 a 8 números)</label><input class="in" id="pinNuevo" inputmode="numeric" maxlength="8">
       <button class="btn sec" style="margin-top:12px" onclick="cambiarPin()">Cambiar PIN</button></div>
     <div class="card"><h2>Cómo funciona</h2><div class="muted" style="line-height:1.5">
-      • La empleada anota cada transferencia (monto + nombre) y los gastos de caja. Al final del día cuenta lo que quedó, pone el efectivo y cierra.<br>
-      • <b>Usado</b> = conteo anterior + compras − conteo de hoy, por insumo.<br>
-      • <b>Vendido</b> = lo usado del insumo principal × rinde (ej. panes → superpanchos). Se cobra con el precio de la carta.<br>
+      • La empleada carga cada venta (efectivo o transferencia con nombre). Al final del día pone el efectivo y cierra la caja.<br>
+      • Cada venta descuenta del stock los insumos de la receta que tienen <b>control de stock</b>.<br>
+      • Una vez por semana se hace el <b>conteo de stock</b>: la app compara lo que hay con lo que tendría que haber y te muestra el faltante en $.<br>
+      • Las ventas anuladas quedan registradas con motivo, hora y quién la anuló.<br>
       • <b>Costo</b> = insumo principal + receta + extra fijo, con el costo de la última compra.<br>
       • <b>Descartes</b>: lo que se tira (ej. panes duros) se descuenta del stock pero no cuenta como vendido; su costo aparece como pérdida.<br>
-      • <b>Control</b>: si un insumo de la receta (ej. salchichas) se usó más o menos de lo que dice lo vendido, te avisa.<br>
-      • <b>Diferencia</b> = efectivo + transferencias + gastos − vendido. En rojo si falta. La empleada no la ve.</div></div>
+      • <b>Diferencia de caja</b> = efectivo entregado − (ventas en efectivo − gastos de caja). En rojo si falta.<br>
+      • El presidente entra con su PIN y solo ve ventas, lo rendido y el stock.</div></div>
     <button class="btn sec" onclick="cargarAdmin()">↻ Actualizar datos</button>`;
 }
 async function cambiarPin() {
   const rol = $('#pinRol').value, nuevo = $('#pinNuevo').value.trim();
   if (!/^[0-9]{4,8}$/.test(nuevo)) return toast('El PIN tiene que tener entre 4 y 8 números', true);
-  if (!await confirmar('¿Cambiar PIN?', `El PIN ${rol === 'admin' ? 'tuyo' : 'de la empleada'} pasa a ser ${nuevo}. Anotalo.`, 'Sí, cambiar')) return;
+  if (!await confirmar('¿Cambiar PIN?', `El PIN ${rol === 'admin' ? 'tuyo' : rol === 'presidente' ? 'del presidente' : 'de la empleada'} pasa a ser ${nuevo}. Anotalo.`, 'Sí, cambiar')) return;
   try { await rpc('pileta_adm_pin', { p_pin: S.pin, p_rol: rol, p_nuevo: nuevo });
     if (rol === 'admin') { S.pin = nuevo; ls.set('pileta_pin', nuevo); }
     toast('PIN cambiado ✓'); render(); } catch (e) { toast(e.message, true); }
@@ -917,12 +1148,17 @@ function descargarExcel() {
   const C = calcular(S.db), im = mapa(S.db.insumos);
   const fx = f => { const [y, m, d] = f.split('-'); return `${d}/${m}/${y}`; };
   const R = n => Math.round(n);
-  const resumen = [...C.dias.map(d => ({ Fecha: fx(d.fecha), Estado: d.inicial ? 'Stock inicial' : d.cerrado ? 'Cerrado' : 'Reabierto',
-    Vendido: d.inicial ? '' : R(d.aCobrar), Costo: d.inicial ? '' : R(d.costo), 'Pérdida descartes': d.inicial ? '' : R(d.perdida), Ganancia: d.inicial ? '' : R(d.ganancia),
-    Efectivo: d.efectivo, Transferencias: d.transf, 'Gastos de caja': d.gastos, 'Total entregado': d.efectivo + d.transf, Diferencia: d.inicial ? '' : R(d.dif) })),
-    ...C.sinCierre.map(d => ({ Fecha: fx(d.fecha), Estado: 'Sin cerrar', Vendido: '', Costo: '', 'Pérdida descartes': '', Ganancia: '', Efectivo: '', Transferencias: d.transf, 'Gastos de caja': d.gastos, 'Total entregado': '', Diferencia: '' }))];
+  const est = { inicial: 'Stock inicial', cerrado: 'Cerrado', reabierto: 'Reabierto', abierto: 'Caja abierta' };
+  const resumen = C.dias.map(d => ({ Fecha: fx(d.fecha), Estado: est[d.estado],
+    Vendido: d.inicial ? '' : R(d.aCobrar), 'Ventas efectivo': d.modo === 'nuevo' ? R(d.vEf) : '', 'Ventas transf.': d.modo === 'nuevo' ? R(d.vTr) : '', Costo: d.inicial ? '' : R(d.costo), 'Pérdida descartes': d.inicial ? '' : R(d.perdida), Ganancia: d.inicial ? '' : R(d.ganancia),
+    'Efectivo entregado': d.cajaCargada ? d.efectivo : '', Transferencias: d.transf, 'Gastos de caja': d.gastos, Diferencia: d.dif == null ? '' : R(d.dif) }));
   const t = C.tot;
-  resumen.push({ Fecha: 'TOTAL', Estado: '', Vendido: R(t.aCobrar), Costo: R(t.costo), 'Pérdida descartes': R(t.perdida), Ganancia: R(t.ganancia), Efectivo: t.efectivo, Transferencias: t.transf, 'Gastos de caja': t.gastos, 'Total entregado': t.efectivo + t.transf, Diferencia: R(t.dif) });
+  resumen.push({ Fecha: 'TOTAL', Estado: '', Vendido: R(t.aCobrar), 'Ventas efectivo': '', 'Ventas transf.': '', Costo: R(t.costo), 'Pérdida descartes': R(t.perdida), Ganancia: R(t.ganancia), 'Efectivo entregado': t.efectivo, Transferencias: t.transf, 'Gastos de caja': t.gastos, Diferencia: R(t.dif) });
+  const pmx = mapa(S.db.productos);
+  const vreg = S.db.ventas.slice().sort((a, b) => a.hora < b.hora ? -1 : 1).map(v => ({ Fecha: fx(v.fecha), Hora: horaDe(v.hora), Medio: v.medio === 'efectivo' ? 'Efectivo' : 'Transferencia', Nombre: v.nombre,
+    Productos: S.db.venta_items.filter(it => it.venta_id === v.id).map(it => cant(num(it.cantidad)) + ' ' + (pmx[it.producto_id] ? pmx[it.producto_id].nombre : '?')).join(' + '), Total: num(v.total),
+    Estado: v.anulada ? 'ANULADA' : 'OK', 'Motivo anulación': v.anulada ? v.anulada_motivo : '', 'Anuló': v.anulada ? (v.anulada_por === 'admin' ? 'Joana' : 'Empleada') : '', Cargó: v.quien === 'admin' ? 'Joana' : 'Empleada' }));
+  const cst = []; resultadosConteos(S.db).forEach(c => c.filas.forEach(x => cst.push({ Fecha: fx(c.fecha), Insumo: x.i.nombre, Unidad: x.i.unidad, 'Tendría que haber': c.primero ? '' : x.esperado, Contado: x.contado, Diferencia: c.primero ? '' : x.dif, 'Diferencia $': c.primero ? '' : R(x.valor) })));
   const ventas = []; C.dias.filter(d => !d.inicial).forEach(d => d.ventas.filter(v => v.n).forEach(v => ventas.push({ Fecha: fx(d.fecha), Producto: v.p.nombre, Cantidad: v.n, Precio: v.precio, Venta: R(v.venta), 'Costo unit.': R(v.cu), Costo: R(v.costo), Ganancia: R(v.venta - v.costo) })));
   const usos = []; C.dias.forEach(d => d.usos.forEach(u => usos.push({ Fecha: fx(d.fecha), Insumo: u.i.nombre, Unidad: u.i.unidad, Antes: u.antes ?? '', Compró: u.compro || '', Quedó: u.quedo, Descartado: u.desc || '', Vendido: u.usoV ?? '' })));
   const desc = S.db.descartes.slice().sort((a, b) => a.hora < b.hora ? -1 : 1).map(x => ({ Fecha: fx(x.fecha), Hora: horaDe(x.hora), Insumo: im[x.insumo_id] ? im[x.insumo_id].nombre : '?', Cantidad: num(x.cantidad), Unidad: im[x.insumo_id] ? im[x.insumo_id].unidad : '', Motivo: x.motivo, Cargó: x.quien === 'admin' ? 'Joana' : 'Empleada', 'Costo aprox.': im[x.insumo_id] ? R(num(x.cantidad) * num(im[x.insumo_id].costo)) : '' }));
@@ -937,15 +1173,17 @@ function descargarExcel() {
   const carta = S.db.productos.map(p => ({ Categoría: p.categoria, Producto: p.nombre, Precio: num(p.precio), 'Insumo principal': im[p.insumo_id] ? im[p.insumo_id].nombre : '', Rinde: num(p.rinde),
     Receta: recetaDe(S.db, p.id).map(r => cant(num(r.cantidad)) + ' ' + (im[r.insumo_id] ? im[r.insumo_id].nombre : '?')).join(' + '), 'Extra $': num(p.extra), 'Costo actual': R(costoActual(S.db, p)), 'Ganancia actual': R(num(p.precio) - costoActual(S.db, p)), Activo: p.activo ? 'Sí' : 'No' }));
   const stk = stockActual(S.db);
-  const insu = S.db.insumos.map(i => ({ Categoría: i.categoria, Insumo: i.nombre, Unidad: i.unidad, 'Costo unit.': num(i.costo), 'Stock actual': i.diario ? stk[i.id].stock : '', 'Valor stock': i.diario ? R(stk[i.id].valor) : '', 'Stock mínimo': num(i.minimo) || '', 'Se cuenta a diario': i.diario ? 'Sí' : 'No', Activo: i.activo ? 'Sí' : 'No' }));
+  const insu = S.db.insumos.map(i => ({ Categoría: i.categoria, Insumo: i.nombre, Unidad: i.unidad, 'Costo unit.': num(i.costo), 'Stock actual': i.diario ? stk[i.id].stock : '', 'Valor stock': i.diario ? R(stk[i.id].valor) : '', 'Stock mínimo': num(i.minimo) || '', 'Control de stock': i.diario ? 'Sí' : 'No', Activo: i.activo ? 'Sí' : 'No' }));
   const wb = XLSX.utils.book_new();
   const hoja = (rows, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '': 'Sin datos' }]); if (anchos) ws['!cols'] = anchos.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
-  hoja(resumen, 'Resumen por día', [12, 13, 12, 12, 16, 12, 12, 15, 15, 16, 12]);
-  hoja(ventas, 'Ventas', [12, 28, 10, 10, 12, 11, 12, 12]);
-  hoja(usos, 'Uso de insumos', [12, 32, 16, 8, 9, 8, 11, 9]);
+  hoja(resumen, 'Resumen por día', [12, 13, 12, 14, 13, 12, 16, 12, 17, 15, 15, 12]);
+  hoja(ventas, 'Ventas por producto', [12, 28, 10, 10, 12, 11, 12, 12]);
+  hoja(vreg, 'Ventas registradas', [12, 8, 13, 22, 50, 12, 10, 28, 10, 10]);
+  hoja(cst, 'Conteos de stock', [12, 30, 14, 16, 10, 11, 13]);
+  if (usos.length) hoja(usos, 'Días anteriores (conteo)', [12, 32, 16, 8, 9, 8, 11, 9]);
   hoja(desc, 'Descartes', [12, 8, 30, 10, 14, 34, 10, 12]);
-  hoja(ctr, 'Controles', [12, 28, 10, 16, 12]);
-  hoja(tr, 'Transferencias', [12, 8, 28, 12]);
+  if (ctr.length) hoja(ctr, 'Controles', [12, 28, 10, 16, 12]);
+  if (tr.length) hoja(tr, 'Transferencias extra', [12, 8, 28, 12]);
   hoja(ga, 'Gastos', [12, 8, 30, 12]);
   hoja(co, 'Compras', [12, 24, 18, 11, 30, 10, 16, 12, 12]);
   hoja(prov, 'Proveedores', [26, 9, 15, 12, 12]);
@@ -959,7 +1197,7 @@ function descargarExcel() {
 function render() {
   if (!S.rol) return pantallaLogin();
   if (S.vista === 'cierre') { $('#app').innerHTML = vistaCierre(); actualizarResumenCierre(); return; }
-  $('#app').innerHTML = S.rol === 'admin' ? vistaAdmin() : vistaEmp();
+  $('#app').innerHTML = S.rol === 'admin' ? vistaAdmin() : S.rol === 'presidente' ? vistaPres() : vistaEmp();
 }
 
 // Botón "atrás" del celular: vuelve un paso dentro de la app en vez de salir
@@ -968,7 +1206,7 @@ function pasoAtras() {
   if (!S.rol) return false;
   if (S.vista === 'cierre') { volverDeCierre(); return true; }
   if (S.vista === 'dia') { S.vista = 'inicio'; render(); return true; }
-  if (S.rol === 'admin' && S.tab !== 'dias') { S.tab = 'dias'; S.vista = 'inicio'; render(); window.scrollTo(0, 0); return true; }
+  if ((S.rol === 'admin' || S.rol === 'presidente') && S.tab !== 'dias') { S.tab = 'dias'; S.vista = 'inicio'; render(); window.scrollTo(0, 0); return true; }
   return false;
 }
 try { history.replaceState({ base: 1 }, ''); history.pushState({ guarda: 1 }, ''); } catch (e) {}
