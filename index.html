@@ -857,13 +857,27 @@ function vistaPres() {
       <div class="kpi"><span>Efectivo rendido</span><b>${d.cajaCargada ? plata(d.efectivo) : '—'}</b></div><div class="kpi"><span>Transferencias</span><b>${plata(d.transf)}</b></div></div></div>
       <div class="card"><h2>Ventas por producto</h2>${tablaVentasProd(d, false)}</div>`;
   } else if (S.tab === 'stock') {
-    const st = stockActual(S.db);
-    body = `<div class="card"><h2>Stock actual</h2><div class="muted" style="margin-bottom:6px">Último conteo + compras − ventas − descartes.</div>
-      ${agrupar(S.db.insumos.filter(i => i.activo && i.diario)).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => `<div class="item"><div class="q"><div><b>${esc(i.nombre)}</b></div></div><div class="m" style="${st[i.id].bajo ? 'color:var(--rojo)' : ''}">${cant(st[i.id].stock)} ${esc(i.unidad)}</div></div>`).join('')).join('')}</div>`;
+    const st = stockActual(S.db), ins = S.db.insumos.filter(i => i.activo && i.diario), totVal = ins.reduce((a, i) => a + st[i.id].valor, 0);
+    body = `<div class="card"><h2>Mercadería en stock <span class="tot">${plata(totVal)}</span></h2><div class="muted">Valor = stock × costo de la última compra.</div></div>
+      <div class="card"><h2>Stock actual</h2><div class="muted" style="margin-bottom:6px">Último conteo + compras − ventas − descartes.</div>
+      ${agrupar(ins).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(i => `<div class="item"><div class="q"><div><b>${esc(i.nombre)}</b></div>${st[i.id].valor ? `<div class="muted">${plata(st[i.id].valor)}</div>` : ''}</div><div class="m" style="${st[i.id].bajo ? 'color:var(--rojo)' : ''}">${cant(st[i.id].stock)} ${esc(i.unidad)}</div></div>`).join('')).join('')}</div>`;
   } else if (S.tab === 'prod') {
-    body = `<div class="card"><h2>Por producto (temporada)</h2>${C.porProd.length ? `<table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th></tr></thead><tbody>
+    body = `<div class="card"><h2>Carta y precios</h2>
+      ${agrupar(S.db.productos.filter(p => p.activo)).map(g => `<div class="cat" style="margin-top:10px">${esc(g.n || 'Otros')}</div>` + g.l.map(p => `<div class="item"><div class="q"><div><b>${esc(p.nombre)}</b></div></div><div class="m">${plata(num(p.precio))}</div></div>`).join('')).join('')}</div>
+      <div class="card"><h2>Vendido por producto (temporada)</h2>${C.porProd.length ? `<table class="t"><thead><tr><th>Producto</th><th>Cant.</th><th>Venta</th></tr></thead><tbody>
       ${C.porProd.map(x => `<tr><td>${esc(x.p.nombre)}</td><td>${cant(x.n)}</td><td>${plata(x.venta)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td>Total</td><td></td><td>${plata(t.aCobrar)}</td></tr></tfoot></table>` : '<div class="vacio">Todavía no hay ventas</div>'}</div>`;
+  } else if (S.tab === 'compras') {
+    const cab = S.db.compras_cab || [], pend = {}, im = mapa(S.db.insumos);
+    cab.filter(c => !c.pagada).forEach(c => { const k = c.proveedor || 'Sin proveedor'; pend[k] = (pend[k] || 0) + num(c.total); });
+    const totPend = Object.values(pend).reduce((a, b) => a + b, 0), totComp = cab.reduce((a, c) => a + num(c.total), 0);
+    body = `<div class="card"><h2>Se debe <span class="tot" style="color:${totPend ? 'var(--rojo)' : 'var(--verde)'}">${plata(totPend)}</span></h2>
+      ${totPend ? Object.entries(pend).sort((a, b) => b[1] - a[1]).map(([p, v]) => `<div class="item"><div class="q"><div><b>${esc(p)}</b></div></div><div class="m">${plata(v)}</div></div>`).join('') : '<div class="vacio">No hay compras pendientes de pago ✓</div>'}</div>
+      <div class="card"><h2>Compras <span class="muted" style="font-weight:600">total ${plata(totComp)}</span></h2>
+      ${cab.length ? cab.map(c => `<div class="item"><div class="q"><div><b>${esc(c.proveedor || 'Sin proveedor')}</b></div>
+        <div class="muted">${fechaCorta(c.fecha)}${c.comprobante ? ' · ' + esc(c.comprobante) : ''}</div>
+        <div class="muted" style="white-space:normal">${S.db.compras.filter(k => k.compra_id === c.id).map(k => esc(im[k.insumo_id] ? im[k.insumo_id].nombre : '?') + ' ' + cant(num(k.cantidad))).join(' · ')}</div></div>
+        <div style="text-align:right"><div class="m">${plata(num(c.total))}</div>${c.pagada ? '<span class="chip c">Pagada</span>' : '<span class="chip a" style="color:var(--rojo);background:var(--rojo-bg)">Pendiente</span>'}</div></div>`).join('') : '<div class="vacio">Todavía no hay compras</div>'}</div>`;
   } else {
     const lista = C.dias.filter(d => !d.inicial).sort((a, b) => a.fecha < b.fecha ? 1 : -1);
     body = `<div class="card"><h2>Temporada</h2><div class="kpis"><div class="kpi full"><span>Vendido</span><b>${plata(t.aCobrar)}</b></div>
@@ -871,7 +885,7 @@ function vistaPres() {
       ${lista.map(d => `<button class="dia" onclick="verDia('${d.fecha}')"><div class="l1"><b>${fechaCorta(d.fecha)}</b>${d.cajaCargada ? '<span class="chip c">Rendido</span>' : '<span class="chip a">Caja abierta</span>'}</div>
         <div class="l2"><span>Vendido ${plata(d.aCobrar)}</span><span>Rendido ${d.cajaCargada ? plata(d.efectivo + d.transf) : '—'}</span></div></button>`).join('') || '<div class="vacio">Todavía no hay ventas</div>'}`;
   }
-  const nav = S.vista === 'dia' ? '' : `<div class="nav">${[['dias','📅','Ventas'],['prod','🍔','Productos'],['stock','📦','Stock']].map(([k, i, tt]) =>
+  const nav = S.vista === 'dia' ? '' : `<div class="nav">${[['dias','📅','Ventas'],['prod','🍔','Carta'],['compras','🧾','Compras'],['stock','📦','Stock']].map(([k, i, tt]) =>
     `<button class="${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';S.vista='inicio';render();window.scrollTo(0,0)"><i>${i}</i>${tt}</button>`).join('')}</div>`;
   return topbar('🏊 Bar Pileta', 'Presidencia · solo consulta') + `<main>${body}<button class="btn sec" style="margin-top:6px" onclick="cargarPres()">↻ Actualizar</button></main>` + nav;
 }
