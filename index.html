@@ -961,7 +961,7 @@ function tabCarta() {
       const ins = im[p.insumo_id];
       return `<div class="item" onclick="formProd(${p.id})" style="cursor:pointer;${p.activo ? '' : 'opacity:.5'}">
       <div class="q"><div><b>${esc(p.nombre)}</b>${p.activo ? '' : ' (oculto)'}</div>
-      <div class="muted" style="white-space:normal">${ins ? (num(p.rinde) === 1 ? '1 ' + esc(ins.nombre) : esc(ins.nombre) + ' (rinde ' + cant(num(p.rinde)) + ')') : '⚠️ sin insumo'}${rec.map(r => ' + ' + cant(num(r.cantidad)) + ' ' + esc(im[r.insumo_id] ? im[r.insumo_id].nombre : '?')).join('')}${num(p.extra) ? ' + extra ' + plata(num(p.extra)) : ''}</div>
+      <div class="muted" style="white-space:normal">${ins ? (num(p.rinde) === 1 ? '1 ' + esc(ins.nombre) : esc(ins.nombre) + ' (rinde ' + cant(num(p.rinde)) + ')') : '<b>Sin stock</b> (no descuenta nada)'}${rec.map(r => ' + ' + cant(num(r.cantidad)) + ' ' + esc(im[r.insumo_id] ? im[r.insumo_id].nombre : '?')).join('')}${num(p.extra) ? ' + extra ' + plata(num(p.extra)) : ''}</div>
       <div class="muted" style="white-space:normal">Costo ${plata(cu)} · <span style="color:${gan < 0 ? 'var(--rojo)' : 'var(--verde)'};font-weight:700">Ganancia ${plata(gan)}</span></div></div>
       <div class="m">${plata(num(p.precio))}</div><span class="edit">✎</span></div>`;
     }).join('')).join('')}
@@ -981,7 +981,7 @@ function formProd(id) {
     <datalist id="lcats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
     <label class="f">Precio de venta $</label><input class="in" id="pPre" inputmode="decimal" value="${p.precio === '' ? '' : num(p.precio)}" oninput="previewCosto()">
     <label class="f">Insumo principal (se descuenta del stock con cada venta)</label>
-    <select class="in" id="pIns" onchange="previewCosto()">${opcionesInsumo(p.insumo_id, true)}</select>
+    <select class="in" id="pIns" onchange="cambioPrincipal()">${opcionesInsumo(p.insumo_id, true).replace('<option value="">Elegir…</option>', `<option value="">Elegir…</option><option value="sin" ${id != null && !p.insumo_id ? 'selected' : ''}>— Sin stock (ej. agua caliente) —</option>`)}</select>
     <label class="f">¿Cuántas ventas salen de 1 unidad del insumo principal?</label>
     <input class="in" id="pRin" inputmode="decimal" value="${coma(p.rinde)}" oninput="previewCosto()">
     <div class="muted" style="margin-top:6px">Ej: 1 pan = 1 superpancho → 1. 1 botella de Fernet = 11 jarros → 11. 1 bolsa de papas = 10 conos → 10.</div>
@@ -997,6 +997,7 @@ function formProd(id) {
       ${id != null ? `<button class="btn rojo" onclick="borrarProd()">Eliminar producto</button>` : ''}
       <button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
   pintarLineas();
+  if (id != null && !p.insumo_id) cambioPrincipal();
 }
 async function borrarProd() {
   const id = window.__prod.id, p = S.db.productos.find(x => x.id === id);
@@ -1016,9 +1017,10 @@ function pintarLineas() {
 function agregarLinea() { window.__prod.receta.push({ insumo_id: null, cantidad: '1' }); pintarLineas(); }
 function leerFormProd() {
   return { nombre: $('#pNom').value.trim(), categoria: $('#pCat').value.trim(), precio: leerPlata($('#pPre').value),
-    insumo_id: Number($('#pIns').value) || null, rinde: leerCant($('#pRin').value), extra: leerPlata($('#pExt').value) || 0, activo: $('#pAct') ? $('#pAct').checked : true,
+    elegido: $('#pIns').value !== '', insumo_id: Number($('#pIns').value) || null, rinde: $('#pIns').value === 'sin' ? 1 : leerCant($('#pRin').value), extra: leerPlata($('#pExt').value) || 0, activo: $('#pAct') ? $('#pAct').checked : true,
     receta: window.__prod.receta.filter(r => r.insumo_id).map(r => ({ insumo_id: r.insumo_id, cantidad: leerCant(r.cantidad) })) };
 }
+function cambioPrincipal() { const sin = $('#pIns').value === 'sin', r = $('#pRin'); r.disabled = sin; if (sin) r.value = '1'; r.style.opacity = sin ? .4 : 1; previewCosto(); }
 function previewCosto() {
   const el = $('#pPrev'); if (!el) return;
   const f = leerFormProd(), im = mapa(S.db.insumos);
@@ -1031,7 +1033,7 @@ async function guardarProd() {
   const f = leerFormProd();
   if (!f.nombre) return toast('Falta el nombre', true);
   if (f.precio === null || isNaN(f.precio) || f.precio < 0) return toast('Revisá el precio', true);
-  if (!f.insumo_id) return toast('Elegí el insumo principal', true);
+  if (!f.elegido) return toast('Elegí el insumo principal (o "Sin stock")', true);
   if (!(f.rinde > 0)) return toast('El rinde tiene que ser mayor a 0', true);
   if (isNaN(f.extra) || f.extra < 0) return toast('Revisá el costo extra', true);
   if (f.receta.some(r => !(r.cantidad > 0))) return toast('Revisá las cantidades de la receta', true);
